@@ -2,19 +2,31 @@
 #define APP_CLI_H
 
 #include <stdbool.h>
+#include <stdint.h>
+
+#include "wsh_shell.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-bool app_cli_init(void);
-void app_cli_process(void);
+bool app_cli_init(WshShell_t* shell);
+void app_cli_process(const WshShell_t* shell);
 
-/* One active application monitor; ctx is the shell context from its handler.
- * The command must prepare its initial snapshot before switching monitors. */
-typedef enum { APP_CLI_WATCH_BME280, APP_CLI_WATCH_HV } app_cli_watch_t;
+typedef enum {
+    APP_CLI_WATCH_PRINTED,     /* The callback printed the current sample. */
+    APP_CLI_WATCH_WAITING,     /* Data is temporarily unavailable; keep the monitor active. */
+    APP_CLI_WATCH_UNAVAILABLE, /* Stop the monitor. */
+} app_cli_watch_result_t;
 
-void app_cli_watch_start(app_cli_watch_t source, void* ctx);
+typedef struct {
+    const char* name;
+    app_cli_watch_result_t (*update)(uint32_t elapsed_ms);
+} app_cli_watch_t;
+
+/* One active monitor. The source must have static lifetime and be ready before starting. */
+void app_cli_watch_start(const app_cli_watch_t* source);
+void app_cli_watch_cancel(void);
 
 #ifdef __cplusplus
 }

@@ -8,7 +8,6 @@ extern "C" {
 #endif
 
 extern const WshShellCmd_t app_cli_hv_cmd;
-bool app_cli_hv_watch_print(void);
 
 #ifdef __cplusplus
 }

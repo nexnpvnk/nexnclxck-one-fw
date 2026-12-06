@@ -3,7 +3,6 @@
 #include "app_cli.h"
 #include "app_cli_args.h"
 #include "app_hv.h"
-#include "bsp_time.h"
 
 #include "bsp_hv.h"
 
@@ -37,7 +36,6 @@ static const WshShellOption_t set_opts[] = {
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
-static uint32_t last_print_ms;
 static uint32_t last_samples;
 
 static const char* prv_state_name(app_hv_state_t state) {
@@ -135,28 +133,37 @@ static void prv_print_watch_status(const app_hv_status_t* status, const char* ra
     );
 }
 
-bool app_cli_hv_watch_print(void) {
-    uint32_t now = bsp_time_ms();
-    uint32_t elapsed = now - last_print_ms;
+/**
+ * \brief           Print the HV snapshot and the measured ADC rate for this interval
+ * \param[in]       elapsed_ms: Time between the monitor's last two updates.
+ * \return          Monitor result.
+ */
+static app_cli_watch_result_t prv_watch_update(uint32_t elapsed_ms) {
     app_hv_status_t status;
-    if (!app_hv_get_status(&status)) {
-        return false;
-    }
-    uint32_t samples = status.samples - last_samples;
-    last_samples = status.samples;
-    last_print_ms = now;
-    /* Skip an interval that cannot be scaled safely in 32 bits. The saved
-     * counters above let the next tick resume normal rate calculation. */
-    if (elapsed == 0U || samples > UINT32_MAX / 1000U) {
-        prv_print_watch_status(&status, "n/a");
-        return true;
-    }
-    uint32_t rate_hz = samples * 1000U / elapsed;
+    uint32_t samples;
+    uint32_t rate_hz;
     char rate[24];
+
+    if (!app_hv_get_status(&status)) {
+        return APP_CLI_WATCH_UNAVAILABLE;
+    }
+    samples = status.samples - last_samples;
+    last_samples = status.samples;
+    /* Skip an interval that cannot be scaled safely in 32 bits. */
+    if (elapsed_ms == 0U || samples > UINT32_MAX / 1000U) {
+        prv_print_watch_status(&status, "n/a");
+        return APP_CLI_WATCH_PRINTED;
+    }
+    rate_hz = samples * 1000U / elapsed_ms;
     WSH_SHELL_SNPRINTF(rate, sizeof(rate), "%lu Hz", (unsigned long)rate_hz);
     prv_print_watch_status(&status, rate);
-    return true;
+    return APP_CLI_WATCH_PRINTED;
 }
+
+static const app_cli_watch_t hv_watch = {
+    .name = "HV",
+    .update = prv_watch_update,
+};
 
 /**
  * \brief           Read an initial HV snapshot before showing status or starting a monitor
@@ -186,8 +193,7 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
     }
     if (values[OPT_WATCH] != NULL) {
         last_samples = status.samples;
-        last_print_ms = bsp_time_ms();
-        app_cli_watch_start(APP_CLI_WATCH_HV, ctx);
+        app_cli_watch_start(&hv_watch);
         prv_print_watch_status(&status, "n/a");
     } else {
         prv_print_status(&status);
@@ -345,7 +351,7 @@ static const WshShellCmd_t off_cmd = {
 static const WshShellCmd_t set_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "set",
-    .Descr = "Set HV: -v <100..250 V> / -f <20000..50000 Hz>",
+    .Descr = "Set HV target and PWM frequency",
     .Options = set_opts,
     .OptNum = WSH_SHELL_ARR_LEN(set_opts),
     .Handler = prv_set_handler,

@@ -167,7 +167,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
 static const WshShellCmd_t set_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "set",
-    .Descr = "Set display: display set [-b <0..100%>] [-r <Hz>] [-t <us>]",
+    .Descr = "Set display brightness and scan timing",
     .Options = set_opts,
     .OptNum = WSH_SHELL_ARR_LEN(set_opts),
     .Handler = prv_set_handler,

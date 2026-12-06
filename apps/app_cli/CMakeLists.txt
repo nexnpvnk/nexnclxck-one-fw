@@ -17,6 +17,8 @@ target_include_directories(app_cli
 )
 
 target_link_libraries(app_cli
+    PUBLIC
+        wsh_shell
     PRIVATE
         app_clock
         app_bme280
@@ -25,5 +27,4 @@ target_link_libraries(app_cli
         app_display
         app_light
         bsp
-        wsh_shell_integration
 )

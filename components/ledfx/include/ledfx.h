@@ -52,7 +52,8 @@ ledfx_rgb_t ledfx_color_blend(ledfx_rgb_t a, ledfx_rgb_t b, uint8_t amount);
 
 ledfx_rgb_t ledfx_color_scale(ledfx_rgb_t color, uint8_t brightness);
 
-const char* ledfx_effect_name(ledfx_effect_t effect);
+/* Canonical names indexed by ledfx_effect_t, with LEDFX_EFFECT_COUNT entries. */
+extern const char* const ledfx_effect_names[];
 
 #ifdef __cplusplus
 }

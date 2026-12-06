@@ -281,7 +281,7 @@ static WSH_SHELL_RET_STATE_t prv_invalidate_handler(
 static const WshShellCmd_t clock_set_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "set",
-    .Descr = "Set RTC date and time: clock set -d YYYY-MM-DD -t HH:MM:SS",
+    .Descr = "Set RTC date and time",
     .Options = clock_set_opts,
     .OptNum = WSH_SHELL_ARR_LEN(clock_set_opts),
     .Handler = prv_set_handler,

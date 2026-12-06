@@ -11,8 +11,9 @@
 #include "app_cli_hv.h"
 #include "app_cli_light.h"
 #include "bsp_time.h"
-#include "shell.h"
 #include "wsh_shell.h"
+
+#define APP_CLI_WATCH_INTERVAL_MS 1000U
 
 static const WshShellCmd_t* app_cli_commands[] = {
     &app_cli_clock_cmd,
@@ -23,67 +24,109 @@ static const WshShellCmd_t* app_cli_commands[] = {
     &app_cli_light_cmd,
 };
 
+#if WSH_SHELL_AUTOCOMPLETE
+_Static_assert(
+    WSH_SHELL_ARR_LEN(app_cli_commands) + 1U <= WSH_SHELL_AUTOCOMPLETE_MAX_CANDIDATES,
+    "Autocomplete must fit all root commands plus the built-in wsh command"
+);
+#endif /* WSH_SHELL_AUTOCOMPLETE */
+
 static struct {
-    WshShell_t* console;
-    app_cli_watch_t source;
+    const app_cli_watch_t* source;
     uint32_t last_print_ms;
 } watch;
 
-static void prv_cancel(void) {
-    watch.console = NULL;
+void app_cli_watch_cancel(void) {
+    watch.source = NULL;
 }
 
-static const char* prv_watch_name(app_cli_watch_t source) {
-    return source == APP_CLI_WATCH_HV ? "HV" : "BME280";
-}
-
-void app_cli_watch_start(app_cli_watch_t source, void* ctx) {
-    if (watch.console != NULL && watch.source != source) {
-        WSH_SHELL_PRINT_INFO("%s monitor replaced by %s\n", prv_watch_name(watch.source), prv_watch_name(source));
+/**
+ * \brief           Start or replace the active periodic monitor
+ * \param[in]       source: Prepared monitor descriptor with static lifetime.
+ */
+void app_cli_watch_start(const app_cli_watch_t* source) {
+    if (source == NULL || source->update == NULL || source->name == NULL) {
+        return;
     }
-    watch.console = ctx;
+    if (watch.source != NULL && watch.source != source) {
+        WSH_SHELL_PRINT_INFO("%s monitor replaced by %s\n", watch.source->name, source->name);
+    }
     watch.source = source;
     watch.last_print_ms = bsp_time_ms();
-    WSH_SHELL_PRINT_SYS("%s watch; Ctrl+C to stop output\n", prv_watch_name(source));
+    WSH_SHELL_PRINT_SYS("%s watch; Ctrl+C to stop output\n", source->name);
 }
 
-bool app_cli_init(void) {
-    if (!shell_commands_attach(app_cli_commands, WSH_SHELL_ARR_LEN(app_cli_commands))) {
-        return false;
-    }
-    shell_set_cancel_handler(prv_cancel);
-    return true;
+bool app_cli_init(WshShell_t* shell) {
+    return WshShellCmd_Attach(&shell->Commands, app_cli_commands, WSH_SHELL_ARR_LEN(app_cli_commands)) ==
+           WSH_SHELL_RET_STATE_SUCCESS;
 }
 
-void app_cli_process(void) {
-    if (watch.console == NULL) {
+/**
+ * \brief           Print at most one monitor update per foreground turn
+ * \param[in]       shell: Initialized shell whose pending input and cursor are preserved.
+ */
+void app_cli_process(const WshShell_t* shell) {
+    if (watch.source == NULL) {
         return;
     }
-    WshShell_t* console = watch.console;
-    if (!WshShell_IsAuth(console) || console->Interact.Handler != NULL) {
-        prv_cancel();
+    if (!WshShell_IsAuth(shell) || shell->Interact.Handler != NULL) {
+        watch.source = NULL;
         return;
     }
-    uint32_t now = bsp_time_ms();
-    if ((uint32_t)(now - watch.last_print_ms) < 1000U) {
+    if (bsp_time_ms() - watch.last_print_ms < APP_CLI_WATCH_INTERVAL_MS) {
         return;
     }
-    watch.last_print_ms = now;
 
     WSH_SHELL_PRINT("\r\033[2K");
-    bool available = watch.source == APP_CLI_WATCH_HV ? app_cli_hv_watch_print() : app_cli_bme280_watch_print();
-    if (!available) {
-        WSH_SHELL_PRINT_ERR("%s monitor stopped: status unavailable\n", prv_watch_name(watch.source));
-        prv_cancel();
+    /* Timestamp consecutive samples after clearing the terminal line. */
+    uint32_t now = bsp_time_ms();
+    uint32_t elapsed_ms = now - watch.last_print_ms;
+
+    watch.last_print_ms = now;
+    switch (watch.source->update(elapsed_ms)) {
+        case APP_CLI_WATCH_PRINTED:
+            break;
+        case APP_CLI_WATCH_WAITING:
+            WSH_SHELL_PRINT_WARN("%s: readings unavailable\n", watch.source->name);
+            break;
+        case APP_CLI_WATCH_UNAVAILABLE:
+        default:
+            WSH_SHELL_PRINT_ERR("%s monitor stopped: status unavailable\n", watch.source->name);
+            watch.source = NULL;
+            break;
     }
-    /* Background output needs to preserve the editor cursor. The shell's
-     * RefreshConsoleFromInterBuff resets it to the end of the input. */
-    WSH_SHELL_PRINT("%s", console->PS1);
-    WshShellIO_PrintInterBuff(&console->CommandLine);
-    if (console->CommandLine.Len > console->CommandLine.CursorPos) {
-        WSH_SHELL_PRINT("\033[%uD", (unsigned)(console->CommandLine.Len - console->CommandLine.CursorPos));
+    /* RefreshConsoleFromInterBuff moves the cursor to the end of the input. */
+    const WshShellIO_CommandLine_t* command_line = &shell->CommandLine;
+    WSH_SHELL_PRINT("%s", shell->PS1);
+    WshShellIO_PrintInterBuff(command_line);
+    if (command_line->Len > command_line->CursorPos) {
+        WSH_SHELL_PRINT("\033[%uD", (unsigned)(command_line->Len - command_line->CursorPos));
     }
 }
+
+#if WSH_SHELL_CMD_PRINT_OPT_OVERVIEW
+/**
+ * \brief           List enum choices that the standard options overview omits
+ * \param[in]       cmd: Registered command whose options are being described.
+ */
+static void prv_print_enum_choices(const WshShellCmd_t* cmd) {
+    const WshShellOption_t* option;
+    const WshShellOptionEnum_t* choices;
+
+    for (WshShell_Size_t idx = 0U; idx < cmd->OptNum; ++idx) {
+        option = &cmd->Options[idx];
+        choices = option->Enum;
+        if (option->Type != WSH_SHELL_OPTION_ENUM || choices == NULL || choices->Count == 0U) {
+            continue;
+        }
+        WSH_SHELL_PRINT_SYS("%s choices:", option->LongName);
+        for (WshShell_Size_t choice = 0U; choice < choices->Count; ++choice) {
+            WSH_SHELL_PRINT(" %s", choices->Values[choice]);
+        }
+        WSH_SHELL_PRINT("\n");
+    }
+}
+#endif /* WSH_SHELL_CMD_PRINT_OPT_OVERVIEW */
 
 /**
  * \brief           Collect raw arguments using the shell parser and application duplicate/help policy
@@ -129,6 +172,7 @@ app_cli_args_result_t app_cli_collect_args(
                 help = true;
                 break;
             case WSH_SHELL_OPTION_STR:
+            case WSH_SHELL_OPTION_ENUM:
             case WSH_SHELL_OPTION_WO_PARAM:
                 if (values == NULL || opt.Option->ID >= value_count) {
                     return APP_CLI_ARGS_ERROR;
@@ -147,6 +191,9 @@ app_cli_args_result_t app_cli_collect_args(
     /* Finish syntax/duplicate checks even after --help, but leave value validation to the handler. */
     if (help) {
         WshShellCmd_PrintOptionsOverview(cmd);
+#if WSH_SHELL_CMD_PRINT_OPT_OVERVIEW
+        prv_print_enum_choices(cmd);
+#endif /* WSH_SHELL_CMD_PRINT_OPT_OVERVIEW */
         return APP_CLI_ARGS_HELP;
     }
     return APP_CLI_ARGS_READY;

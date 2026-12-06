@@ -56,6 +56,8 @@ static bool prv_logger_init(void) {
 }
 
 void app_main(void) {
+    static WshShell_t shell;
+
     /* Bring up diagnostics before optional peripherals. */
     if (!bsp_uart_init()) {
         while (1) {}
@@ -65,7 +67,7 @@ void app_main(void) {
         printf("Warning: microlog initialization failed\n");
     }
 
-    if (!shell_init()) {
+    if (!shell_init(&shell)) {
         while (1) {}
     }
 
@@ -102,7 +104,7 @@ void app_main(void) {
         }
     }
 
-    if (!app_cli_init()) {
+    if (!app_cli_init(&shell)) {
         while (1) {}
     }
 
@@ -130,8 +132,8 @@ void app_main(void) {
         bool display_enabled = app_display_process(display_power_ready);
         app_ui_process(display_enabled);
         bsp_i2c_process();
-        shell_process();
+        shell_process(&shell, app_cli_watch_cancel);
         /* Handle cancellation and commands before the next periodic CLI output. */
-        app_cli_process();
+        app_cli_process(&shell);
     }
 }

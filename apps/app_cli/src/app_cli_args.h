@@ -28,7 +28,8 @@ typedef enum {
 } app_cli_args_result_t;
 
 /* Values are borrowed argv pointers indexed by option ID, valid only on READY.
- * Absent options are NULL; flags point to their token, strings to their value.
+ * Absent options are NULL; flags point to their token, strings and enums to their
+ * raw value. Handlers validate values before applying changes.
  * Pass NULL and zero capacity for commands accepting only the default and help. */
 app_cli_args_result_t app_cli_collect_args(
     const WshShellCmd_t* cmd,

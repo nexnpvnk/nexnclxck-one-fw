@@ -8,9 +8,6 @@
 
 #define SHELL_DEVICE_NAME "nexnclxck"
 
-static WshShell_t shell;
-static void (*cancel_handler)(void);
-
 #if WSH_SHELL_HISTORY
 static WshShellHistory_t shell_history;
 #endif
@@ -35,29 +32,29 @@ static void prv_shell_history_write(WshShellHistory_t history) {
 }
 #endif
 
-bool shell_init(void) {
+bool shell_init(WshShell_t* shell) {
     WSH_SHELL_RET_STATE_t ret;
 
-    ret = WshShell_Init(&shell, SHELL_DEVICE_NAME, NULL, NULL);
+    ret = WshShell_Init(shell, SHELL_DEVICE_NAME, NULL, NULL);
 
     if (ret != WSH_SHELL_RET_STATE_SUCCESS) {
         return false;
     }
 
-    ret = WshShellUser_Attach(&shell.Users, shell_users, WSH_SHELL_ARR_LEN(shell_users), NULL);
+    ret = WshShellUser_Attach(&shell->Users, shell_users, WSH_SHELL_ARR_LEN(shell_users), NULL);
 
     if (ret != WSH_SHELL_RET_STATE_SUCCESS) {
         return false;
     }
 
 #if WSH_SHELL_HISTORY
-    WshShellHistory_Init(&shell.HistoryIO, prv_shell_history_read, prv_shell_history_write);
+    WshShellHistory_Init(&shell->HistoryIO, prv_shell_history_read, prv_shell_history_write);
 #endif
 
     return true;
 }
 
-void shell_process(void) {
+void shell_process(WshShell_t* shell, void (*cancel_handler)(void)) {
     uint8_t data[32];
     int len;
 
@@ -69,15 +66,7 @@ void shell_process(void) {
             if (data[i] == WSH_SHELL_SYM_CANCEL && cancel_handler != NULL) {
                 cancel_handler();
             }
-            WshShell_InsertChar(&shell, (WshShell_Char_t)data[i]);
+            WshShell_InsertChar(shell, (WshShell_Char_t)data[i]);
         }
     }
-}
-
-void shell_set_cancel_handler(void (*handler)(void)) {
-    cancel_handler = handler;
-}
-
-bool shell_commands_attach(const WshShellCmd_t* commands[], WshShell_Size_t count) {
-    return WshShellCmd_Attach(&shell.Commands, commands, count) == WSH_SHELL_RET_STATE_SUCCESS;
 }

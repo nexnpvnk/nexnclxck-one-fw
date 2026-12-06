@@ -152,15 +152,16 @@ bool ledfx_render(const ledfx_config_t* config, ledfx_rgb_t* pixels, size_t coun
     return true;
 }
 
-const char* ledfx_effect_name(ledfx_effect_t effect) {
-    static const char* const names[] = {
-        "static",
-        "breath",
-        "rainbow",
-        "fade",
-        "flicker",
-        "comet",
-    };
+const char* const ledfx_effect_names[] = {
+    [LEDFX_EFFECT_STATIC] = "static",
+    [LEDFX_EFFECT_BREATH] = "breath",
+    [LEDFX_EFFECT_RAINBOW] = "rainbow",
+    [LEDFX_EFFECT_FADE] = "fade",
+    [LEDFX_EFFECT_FLICKER] = "flicker",
+    [LEDFX_EFFECT_COMET] = "comet",
+};
 
-    return (unsigned)effect < LEDFX_EFFECT_COUNT ? names[effect] : "unknown";
-}
+_Static_assert(
+    sizeof(ledfx_effect_names) / sizeof(ledfx_effect_names[0]) == LEDFX_EFFECT_COUNT,
+    "Missing effect names"
+);

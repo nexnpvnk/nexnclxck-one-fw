@@ -188,8 +188,9 @@ without suffixes; lighting colors use `0xRRGGBB`. All arguments are validated
 before changes are applied. Unknown and repeated options are rejected.
 `-h` / `--help` shows help without performing an action.
 
-`light` shows the requested lighting parameters and LED count. Effects are
-`static`, `breath`, `rainbow`, `fade`, `flicker` and `comet`. `rainbow` ignores
+`light` shows the requested lighting parameters and LED count. `light set --help`
+lists the supported effects. In an interactive terminal, type a prefix such as
+`light set --effect ra` and press Tab to complete `rainbow`. `rainbow` ignores
 both colors; `fade` uses both; the other effects use the primary color.
 Speed 0 is the slowest setting, 255 the fastest; `static` ignores speed.
 Brightness 0 turns lighting off, 255 gives full brightness. UI, CLI and the
@@ -210,9 +211,9 @@ warning if the time-set marker is absent. Log timestamps use RTC time when it
 can be read and uptime otherwise. `clock invalidate` clears the marker while
 the RTC counters and display continue running.
 
-One monitor can run at a time. It prints an initial snapshot and updates once
-per second without replaying missed intervals. Ctrl+C stops output. Devices
-are disabled with `hv off` and `buzzer off`.
+One monitor can run at a time. It prints an initial snapshot or a status message
+and updates once per second without replaying missed intervals. Ctrl+C stops
+output. Devices are disabled with `hv off` and `buzzer off`.
 
 HV watch shows filtered voltage/target, Duty, PWM frequency, measured ADC rate
 and application/BSP faults. The initial ADC rate is `n/a`. `hv on` confirms

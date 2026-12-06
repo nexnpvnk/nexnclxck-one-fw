@@ -12,11 +12,14 @@ static const WshShellOption_t read_opts[] = {
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
-static void prv_print_readings(void) {
+/**
+ * \brief           Print the latest saved sensor readings
+ * \return          `true` if a sample was printed, otherwise `false`.
+ */
+static bool prv_print_readings(void) {
     app_bme280_readings_t readings;
     if (!app_bme280_get(&readings)) {
-        WSH_SHELL_PRINT_WARN("BME280: readings unavailable\n");
-        return;
+        return false;
     }
 
     int32_t temperature_centi = readings.temperature_centi_c;
@@ -33,12 +36,23 @@ static void prv_print_readings(void) {
         (unsigned long)(humidity_centi / 100U),
         (unsigned long)(humidity_centi % 100U)
     );
-}
-
-bool app_cli_bme280_watch_print(void) {
-    prv_print_readings();
     return true;
 }
+
+/**
+ * \brief           Print an update or keep waiting for a sensor sample
+ * \param[in]       elapsed_ms: Time since the prior update, unused.
+ * \return          Monitor result.
+ */
+static app_cli_watch_result_t prv_watch_update(uint32_t elapsed_ms) {
+    (void)elapsed_ms;
+    return prv_print_readings() ? APP_CLI_WATCH_PRINTED : APP_CLI_WATCH_WAITING;
+}
+
+static const app_cli_watch_t bme280_watch = {
+    .name = "BME280",
+    .update = prv_watch_update,
+};
 
 /**
  * \brief           Show BME280 readings or start monitoring after validating command syntax
@@ -63,9 +77,11 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
     }
 
     if (values[OPT_WATCH] != NULL) {
-        app_cli_watch_start(APP_CLI_WATCH_BME280, ctx);
+        app_cli_watch_start(&bme280_watch);
     }
-    prv_print_readings();
+    if (!prv_print_readings()) {
+        WSH_SHELL_PRINT_WARN("BME280: readings unavailable\n");
+    }
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
 

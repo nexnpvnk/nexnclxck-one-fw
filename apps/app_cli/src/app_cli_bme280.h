@@ -8,7 +8,6 @@ extern "C" {
 #endif
 
 extern const WshShellCmd_t app_cli_bme280_cmd;
-bool app_cli_bme280_watch_print(void);
 
 #ifdef __cplusplus
 }

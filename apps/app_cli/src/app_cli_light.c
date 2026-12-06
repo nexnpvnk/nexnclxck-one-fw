@@ -10,6 +10,11 @@
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_EFFECT, OPT_PRIMARY, OPT_SECONDARY, OPT_SPEED, OPT_BRIGHTNESS, OPT_END };
 
+static const WshShellOptionEnum_t effect_choices = {
+    .Values = ledfx_effect_names,
+    .Count = LEDFX_EFFECT_COUNT,
+};
+
 static const WshShellOption_t read_opts[] = {
     {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show lighting parameters")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
@@ -25,13 +30,7 @@ static const WshShellOption_t reset_opts[] = {
 static const WshShellOption_t set_opts[] = {
     {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more lighting parameters")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_EFFECT,
-     WSH_SHELL_OPT_STR(
-         WSH_SHELL_OPT_ACCESS_WRITE,
-         "-e",
-         "--effect",
-         "Effect: static, breath, rainbow, fade, flicker, comet"
-     )},
+    {OPT_EFFECT, WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-e", "--effect", &effect_choices, "Lighting effect")},
     {OPT_PRIMARY, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "", "--primary", "Primary color (0xRRGGBB)")},
     {OPT_SECONDARY, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "", "--secondary", "Secondary color (0xRRGGBB)")},
     {OPT_SPEED,
@@ -48,7 +47,7 @@ static const WshShellOption_t set_opts[] = {
 
 static bool prv_parse_effect(const char* text, ledfx_effect_t* effect) {
     for (unsigned effect_idx = 0U; effect_idx < LEDFX_EFFECT_COUNT; ++effect_idx) {
-        if (strcmp(text, ledfx_effect_name((ledfx_effect_t)effect_idx)) == 0) {
+        if (strcmp(text, ledfx_effect_names[effect_idx]) == 0) {
             *effect = (ledfx_effect_t)effect_idx;
             return true;
         }
@@ -102,6 +101,8 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
         WSH_SHELL_PRINT_ERR("Lighting unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
+    const char* effect_name =
+        (unsigned)status.effect < LEDFX_EFFECT_COUNT ? ledfx_effect_names[status.effect] : "unknown";
     WSH_SHELL_PRINT_SYS(
         "LEDs       : %u\n"
         "Effect     : %s\n"
@@ -110,7 +111,7 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
         "Speed      : %u/255\n"
         "Brightness : %u/255\n",
         (unsigned)status.led_count,
-        ledfx_effect_name(status.effect),
+        effect_name,
         (unsigned)status.primary.r,
         (unsigned)status.primary.g,
         (unsigned)status.primary.b,
@@ -209,7 +210,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     if (values[OPT_EFFECT] != NULL && !prv_parse_effect(values[OPT_EFFECT], &desired.effect)) {
-        WSH_SHELL_PRINT_WARN("Invalid effect: use static, breath, rainbow, fade, flicker or comet\n");
+        WSH_SHELL_PRINT_WARN("Unknown --effect; see light set --help\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (values[OPT_PRIMARY] != NULL && !prv_parse_color(values[OPT_PRIMARY], &desired.primary)) {
@@ -249,8 +250,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
 static const WshShellCmd_t set_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "set",
-    .Descr = "Set lighting: light set [--effect <name>] [--primary <0xRRGGBB>] [--secondary <0xRRGGBB>] "
-             "[--speed <0..255>] [--brightness <0..255>]",
+    .Descr = "Set lighting effect, colors, speed or brightness",
     .Options = set_opts,
     .OptNum = WSH_SHELL_ARR_LEN(set_opts),
     .Handler = prv_set_handler,
