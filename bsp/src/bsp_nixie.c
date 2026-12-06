@@ -64,16 +64,12 @@ static void prv_scan_anodes_off(void) {
     __DSB();
 }
 
-static void prv_scan_cathodes_off(void) {
+/* Called with IRQs masked. Switch off the anodes before clearing the cathode outputs. */
+static void prv_all_outputs_off(void) {
+    prv_scan_anodes_off();
     GPIOB->BSRR = BSP_NIXIE_CATHODE_B_MASK << 16U;
     GPIOC->BSRR = BSP_NIXIE_CATHODE_C_MASK << 16U;
     __DSB();
-}
-
-/* Called with IRQs masked: common HV disable and latched fault stop. */
-static void prv_all_outputs_off(void) {
-    prv_scan_anodes_off();
-    prv_scan_cathodes_off();
 }
 
 /* One RTC phase per complete frame; no foreground blink timer or EXTI needed. */

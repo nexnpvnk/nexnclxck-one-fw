@@ -30,6 +30,23 @@ When explicitly requested, implement the agreed task autonomously, without expan
 Do not run builds, tests, debugging sessions, or firmware flashing unless
 explicitly requested. Authorization applies only to the requested actions.
 
+### Function boundaries
+
+- Judge a helper by what its name and contract give the caller. A short body
+  or one to three call sites can prompt review. Keep a helper when it names
+  a distinct domain rule or operation, centralizes shared logic, enforces an
+  invariant, or binds a required callback to an explicit action.
+- Use the public API of the module that owns the operation. A forwarding
+  implementation can preserve that boundary by hiding the backend or private
+  state. Preserve the boundary when simplifying a call site. For example,
+  the `clock` command clears the time-set marker through `app_clock`. Only
+  `app_clock` needs the RTC driver for that operation.
+- Use the existing function directly or keep the expression local when it
+  already conveys the same intent at the same level of abstraction. Avoid
+  forwarding functions that only restate the call. Give callers one entry
+  point for steps that must always run in order. Keep any meaningful private
+  helpers inside that operation.
+
 ## Third-party and vendor content
 
 - Treat third-party submodules and vendor, SDK, or library files as read-only.

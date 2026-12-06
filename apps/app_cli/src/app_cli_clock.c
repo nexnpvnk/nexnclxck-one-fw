@@ -48,6 +48,11 @@ static uint8_t prv_parse_u8_2(const char* str) {
     return (uint8_t)(((uint8_t)(str[0] - '0') * 10U) + (uint8_t)(str[1] - '0'));
 }
 
+/**
+ * \brief           Convert four prevalidated decimal digits to an unsigned value
+ * \param[in]       str: Pointer to the first digit.
+ * \return          Value represented by the four digits.
+ */
 static uint16_t prv_parse_u16_4(const char* str) {
     return (uint16_t)(((uint16_t)(str[0] - '0') * 1000U) + ((uint16_t)(str[1] - '0') * 100U) +
                       ((uint16_t)(str[2] - '0') * 10U) + (uint16_t)(str[3] - '0'));

@@ -314,6 +314,14 @@ static WSH_SHELL_RET_STATE_t prv_control_handler(
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
 
+/**
+ * \brief           Request HV startup from the `on` subcommand
+ * \param[in]       cmd: Subcommand descriptor.
+ * \param[in]       argc: Argument count.
+ * \param[in]       argv: Argument vector.
+ * \param[in]       ctx: Shell context.
+ * \return          Shell command result.
+ */
 static WSH_SHELL_RET_STATE_t prv_on_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
@@ -323,6 +331,14 @@ static WSH_SHELL_RET_STATE_t prv_on_handler(
     return prv_control_handler(cmd, argc, argv, ctx, true);
 }
 
+/**
+ * \brief           Disable HV and automatic retry from the `off` subcommand
+ * \param[in]       cmd: Subcommand descriptor.
+ * \param[in]       argc: Argument count.
+ * \param[in]       argv: Argument vector.
+ * \param[in]       ctx: Shell context.
+ * \return          Shell command result.
+ */
 static WSH_SHELL_RET_STATE_t prv_off_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,

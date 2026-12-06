@@ -21,12 +21,12 @@ typedef struct {
 typedef struct {
     bool ready;
     bool source_ready;
+    bool time_set;
 } bsp_rtc_status_t;
 
 bool bsp_rtc_read(bsp_rtc_datetime_t* datetime);
 bool bsp_rtc_write(const bsp_rtc_datetime_t* datetime);
 
-bool bsp_rtc_is_valid(void);
 bool bsp_rtc_invalidate(void);
 
 bool bsp_rtc_get_status(bsp_rtc_status_t* status);

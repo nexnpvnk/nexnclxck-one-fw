@@ -142,10 +142,6 @@ bool bsp_rtc_write(const bsp_rtc_datetime_t* datetime) {
     return true;
 }
 
-bool bsp_rtc_is_valid(void) {
-    return ready && RTC->BKP0R == BSP_RTC_BKP_MAGIC;
-}
-
 bool bsp_rtc_invalidate(void) {
     PWR->CR |= PWR_CR_DBP;
     RTC->BKP0R = 0U;
@@ -158,5 +154,6 @@ bool bsp_rtc_get_status(bsp_rtc_status_t* status) {
     }
     status->ready = ready;
     status->source_ready = (RCC->BDCR & RCC_BDCR_LSERDY) != 0U;
+    status->time_set = status->ready && RTC->BKP0R == BSP_RTC_BKP_MAGIC;
     return true;
 }

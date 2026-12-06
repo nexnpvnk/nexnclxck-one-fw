@@ -6,8 +6,13 @@
 #define APP_CLOCK_YEAR_MIN 2000U
 #define APP_CLOCK_YEAR_MAX 2099U
 
+/**
+ * \brief           Check whether a Gregorian calendar year has a leap day
+ * \param[in]       year: Calendar year.
+ * \return          `true` if February has 29 days, otherwise `false`.
+ */
 static bool prv_is_leap_year(uint16_t year) {
-    return ((year % 4U) == 0U) && (((year % 100U) != 0U) || ((year % 400U) == 0U));
+    return (year % 4U == 0U) && (year % 100U != 0U || year % 400U == 0U);
 }
 
 static uint8_t prv_days_in_month(uint16_t year, uint8_t month) {
@@ -30,7 +35,7 @@ static uint8_t prv_days_in_month(uint16_t year, uint8_t month) {
         return 0U;
     }
 
-    if ((month == 2U) && prv_is_leap_year(year)) {
+    if (month == 2U && prv_is_leap_year(year)) {
         return 29U;
     }
 
@@ -132,10 +137,6 @@ bool app_clock_get(app_clock_datetime_t* datetime) {
     return true;
 }
 
-bool app_clock_is_valid(void) {
-    return bsp_rtc_is_valid();
-}
-
 bool app_clock_set(const app_clock_datetime_t* datetime) {
     bsp_rtc_datetime_t bsp_rtc_datetime;
 
@@ -157,6 +158,10 @@ bool app_clock_set(const app_clock_datetime_t* datetime) {
     return bsp_rtc_write(&bsp_rtc_datetime);
 }
 
+/**
+ * \brief           Clear the time-set marker while leaving the clock running
+ * \return          `true` if the marker is cleared, otherwise `false`.
+ */
 bool app_clock_invalidate(void) {
     return bsp_rtc_invalidate();
 }
@@ -176,7 +181,7 @@ bool app_clock_get_status(app_clock_status_t* status) {
 
     status->source_ready = bsp_rtc_status.source_ready;
 
-    status->datetime_valid = app_clock_is_valid();
+    status->datetime_valid = bsp_rtc_status.time_set;
 
     return true;
 }
