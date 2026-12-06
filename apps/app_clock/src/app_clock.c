@@ -6,11 +6,11 @@
 #define APP_CLOCK_YEAR_MIN 2000U
 #define APP_CLOCK_YEAR_MAX 2099U
 
-static bool is_leap_year(uint16_t year) {
+static bool prv_is_leap_year(uint16_t year) {
     return ((year % 4U) == 0U) && (((year % 100U) != 0U) || ((year % 400U) == 0U));
 }
 
-static uint8_t days_in_month(uint16_t year, uint8_t month) {
+static uint8_t prv_days_in_month(uint16_t year, uint8_t month) {
     static const uint8_t days[] = {
         31U,
         28U,
@@ -30,7 +30,7 @@ static uint8_t days_in_month(uint16_t year, uint8_t month) {
         return 0U;
     }
 
-    if ((month == 2U) && is_leap_year(year)) {
+    if ((month == 2U) && prv_is_leap_year(year)) {
         return 29U;
     }
 
@@ -52,7 +52,7 @@ bool app_clock_datetime_is_valid(const app_clock_datetime_t* datetime) {
         return false;
     }
 
-    days = days_in_month(datetime->year, datetime->month);
+    days = prv_days_in_month(datetime->year, datetime->month);
 
     if ((datetime->day < 1U) || (datetime->day > days)) {
         return false;
@@ -73,7 +73,7 @@ bool app_clock_datetime_is_valid(const app_clock_datetime_t* datetime) {
     return true;
 }
 
-static app_clock_weekday_t weekday_calc(uint16_t year, uint8_t month, uint8_t day) {
+static app_clock_weekday_t prv_weekday_calc(uint16_t year, uint8_t month, uint8_t day) {
     static const uint8_t offsets[] = {
         0U,
         3U,
@@ -89,16 +89,18 @@ static app_clock_weekday_t weekday_calc(uint16_t year, uint8_t month, uint8_t da
         4U,
     };
 
-    uint16_t y;
+    uint16_t adjusted_year;
     uint8_t weekday;
 
-    y = year;
+    adjusted_year = year;
 
     if (month < 3U) {
-        --y;
+        --adjusted_year;
     }
 
-    weekday = (uint8_t)((y + (y / 4U) - (y / 100U) + (y / 400U) + offsets[month - 1U] + day) % 7U);
+    weekday = (uint8_t)((adjusted_year + (adjusted_year / 4U) - (adjusted_year / 100U) + (adjusted_year / 400U) +
+                         offsets[month - 1U] + day) %
+                        7U);
 
     if (weekday == 0U) {
         return APP_CLOCK_WEEKDAY_SUNDAY;
@@ -150,7 +152,7 @@ bool app_clock_set(const app_clock_datetime_t* datetime) {
     bsp_rtc_datetime.month = datetime->month;
     bsp_rtc_datetime.day = datetime->day;
 
-    bsp_rtc_datetime.weekday = (uint8_t)weekday_calc(datetime->year, datetime->month, datetime->day);
+    bsp_rtc_datetime.weekday = (uint8_t)prv_weekday_calc(datetime->year, datetime->month, datetime->day);
 
     return bsp_rtc_write(&bsp_rtc_datetime);
 }

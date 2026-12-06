@@ -40,7 +40,7 @@ static const WshShellOption_t set_opts[] = {
 static uint32_t last_print_ms;
 static uint32_t last_samples;
 
-static const char* state_name(app_hv_state_t state) {
+static const char* prv_state_name(app_hv_state_t state) {
     switch (state) {
         case APP_HV_OFF:
             return "OFF";
@@ -55,7 +55,7 @@ static const char* state_name(app_hv_state_t state) {
     }
 }
 
-static const char* fault_name(app_hv_fault_t fault) {
+static const char* prv_fault_name(app_hv_fault_t fault) {
     switch (fault) {
         case APP_HV_FAULT_NONE:
             return "NONE";
@@ -70,7 +70,7 @@ static const char* fault_name(app_hv_fault_t fault) {
     }
 }
 
-static const char* bsp_fault_name(uint8_t fault) {
+static const char* prv_bsp_fault_name(uint8_t fault) {
     switch ((bsp_hv_fault_t)fault) {
         case BSP_HV_FAULT_NONE:
             return "NONE";
@@ -87,7 +87,7 @@ static const char* bsp_fault_name(uint8_t fault) {
     }
 }
 
-static void print_status(const app_hv_status_t* status) {
+static void prv_print_status(const app_hv_status_t* status) {
     WSH_SHELL_PRINT_SYS(
         "State            : %s\n"
         "Enable requested : %s (automatic retry %s)\n"
@@ -99,7 +99,7 @@ static void print_status(const app_hv_status_t* status) {
         "ADC              : %u\n"
         "PWM available    : %s\n"
         "Fault            : %s / %s\n",
-        state_name(status->state),
+        prv_state_name(status->state),
         status->requested_enabled ? "yes" : "no",
         status->requested_enabled ? "enabled" : "disabled",
         (unsigned)status->target_v,
@@ -114,15 +114,15 @@ static void print_status(const app_hv_status_t* status) {
         (unsigned long)status->pwm_frequency_hz,
         (unsigned)status->adc_raw,
         status->pwm_available ? "yes" : "no",
-        fault_name(status->fault),
-        bsp_fault_name(status->bsp_fault)
+        prv_fault_name(status->fault),
+        prv_bsp_fault_name(status->bsp_fault)
     );
 }
 
-static void print_watch_status(const app_hv_status_t* status, const char* rate) {
+static void prv_print_watch_status(const app_hv_status_t* status, const char* rate) {
     WSH_SHELL_PRINT_SYS(
         "HV %s | Out/Set: %lu.%03lu/%u V | Duty: %u.%01u%% | PWM: %lu Hz | ADC: %s | %s/%s\n",
-        state_name(status->state),
+        prv_state_name(status->state),
         (unsigned long)(status->filtered_mv / 1000U),
         (unsigned long)(status->filtered_mv % 1000U),
         (unsigned)status->target_v,
@@ -130,8 +130,8 @@ static void print_watch_status(const app_hv_status_t* status, const char* rate) 
         (unsigned)(status->duty_permille % 10U),
         (unsigned long)status->pwm_frequency_hz,
         rate,
-        fault_name(status->fault),
-        bsp_fault_name(status->bsp_fault)
+        prv_fault_name(status->fault),
+        prv_bsp_fault_name(status->bsp_fault)
     );
 }
 
@@ -148,13 +148,13 @@ bool app_cli_hv_watch_print(void) {
     /* Skip an interval that cannot be scaled safely in 32 bits. The saved
      * counters above let the next tick resume normal rate calculation. */
     if (elapsed == 0U || samples > UINT32_MAX / 1000U) {
-        print_watch_status(&status, "n/a");
+        prv_print_watch_status(&status, "n/a");
         return true;
     }
     uint32_t rate_hz = samples * 1000U / elapsed;
     char rate[24];
     WSH_SHELL_SNPRINTF(rate, sizeof(rate), "%lu Hz", (unsigned long)rate_hz);
-    print_watch_status(&status, rate);
+    prv_print_watch_status(&status, rate);
     return true;
 }
 
@@ -166,7 +166,7 @@ bool app_cli_hv_watch_print(void) {
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t read_handler(
+static WSH_SHELL_RET_STATE_t prv_read_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -188,9 +188,9 @@ static WSH_SHELL_RET_STATE_t read_handler(
         last_samples = status.samples;
         last_print_ms = bsp_time_ms();
         app_cli_watch_start(APP_CLI_WATCH_HV, ctx);
-        print_watch_status(&status, "n/a");
+        prv_print_watch_status(&status, "n/a");
     } else {
-        print_status(&status);
+        prv_print_status(&status);
     }
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
@@ -203,7 +203,7 @@ static WSH_SHELL_RET_STATE_t read_handler(
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t set_handler(
+static WSH_SHELL_RET_STATE_t prv_set_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -273,7 +273,7 @@ static WSH_SHELL_RET_STATE_t set_handler(
  * \param[in]       enabled: Requested HV state
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t control_handler(
+static WSH_SHELL_RET_STATE_t prv_control_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -301,29 +301,29 @@ static WSH_SHELL_RET_STATE_t control_handler(
     }
     WSH_SHELL_PRINT_SYS(
         "State: %s | Fault: %s/%s\n",
-        state_name(status.state),
-        fault_name(status.fault),
-        bsp_fault_name(status.bsp_fault)
+        prv_state_name(status.state),
+        prv_fault_name(status.fault),
+        prv_bsp_fault_name(status.bsp_fault)
     );
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
 
-static WSH_SHELL_RET_STATE_t on_handler(
+static WSH_SHELL_RET_STATE_t prv_on_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
     void* ctx
 ) {
-    return control_handler(cmd, argc, argv, ctx, true);
+    return prv_control_handler(cmd, argc, argv, ctx, true);
 }
 
-static WSH_SHELL_RET_STATE_t off_handler(
+static WSH_SHELL_RET_STATE_t prv_off_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
     void* ctx
 ) {
-    return control_handler(cmd, argc, argv, ctx, false);
+    return prv_control_handler(cmd, argc, argv, ctx, false);
 }
 
 static const WshShellCmd_t on_cmd = {
@@ -332,7 +332,7 @@ static const WshShellCmd_t on_cmd = {
     .Descr = "Enable HV with automatic retry",
     .Options = control_opts,
     .OptNum = WSH_SHELL_ARR_LEN(control_opts),
-    .Handler = on_handler,
+    .Handler = prv_on_handler,
 };
 static const WshShellCmd_t off_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
@@ -340,7 +340,7 @@ static const WshShellCmd_t off_cmd = {
     .Descr = "Disable HV and automatic retry",
     .Options = control_opts,
     .OptNum = WSH_SHELL_ARR_LEN(control_opts),
-    .Handler = off_handler,
+    .Handler = prv_off_handler,
 };
 static const WshShellCmd_t set_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
@@ -348,7 +348,7 @@ static const WshShellCmd_t set_cmd = {
     .Descr = "Set HV: -v <100..250 V> / -f <20000..50000 Hz>",
     .Options = set_opts,
     .OptNum = WSH_SHELL_ARR_LEN(set_opts),
-    .Handler = set_handler,
+    .Handler = prv_set_handler,
 };
 static const WshShellCmd_t* const subcommands[] = {
     &on_cmd,
@@ -362,7 +362,7 @@ const WshShellCmd_t app_cli_hv_cmd = {
     .Descr = "High voltage: status / watch / set / on / off",
     .Options = read_opts,
     .OptNum = WSH_SHELL_ARR_LEN(read_opts),
-    .Handler = read_handler,
+    .Handler = prv_read_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),
 };

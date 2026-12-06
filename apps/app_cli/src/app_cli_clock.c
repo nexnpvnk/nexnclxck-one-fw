@@ -40,20 +40,20 @@ static const char* const clock_weekday_names[] = {
     "Sun",
 };
 
-static bool app_cli_clock_is_digit(char ch) {
-    return (ch >= '0') && (ch <= '9');
+static bool prv_is_digit(char character) {
+    return (character >= '0') && (character <= '9');
 }
 
-static uint8_t app_cli_clock_parse_u8_2(const char* str) {
+static uint8_t prv_parse_u8_2(const char* str) {
     return (uint8_t)(((uint8_t)(str[0] - '0') * 10U) + (uint8_t)(str[1] - '0'));
 }
 
-static uint16_t app_cli_clock_parse_u16_4(const char* str) {
+static uint16_t prv_parse_u16_4(const char* str) {
     return (uint16_t)(((uint16_t)(str[0] - '0') * 1000U) + ((uint16_t)(str[1] - '0') * 100U) +
                       ((uint16_t)(str[2] - '0') * 10U) + (uint16_t)(str[3] - '0'));
 }
 
-static bool app_cli_clock_parse_date(const char* str, app_clock_datetime_t* datetime) {
+static bool prv_parse_date(const char* str, app_clock_datetime_t* datetime) {
     if ((str == NULL) || (datetime == NULL)) {
         return false;
     }
@@ -66,25 +66,25 @@ static bool app_cli_clock_parse_date(const char* str, app_clock_datetime_t* date
         return false;
     }
 
-    if (!app_cli_clock_is_digit(str[0]) ||
-        !app_cli_clock_is_digit(str[1]) ||
-        !app_cli_clock_is_digit(str[2]) ||
-        !app_cli_clock_is_digit(str[3]) ||
-        !app_cli_clock_is_digit(str[5]) ||
-        !app_cli_clock_is_digit(str[6]) ||
-        !app_cli_clock_is_digit(str[8]) ||
-        !app_cli_clock_is_digit(str[9])) {
+    if (!prv_is_digit(str[0]) ||
+        !prv_is_digit(str[1]) ||
+        !prv_is_digit(str[2]) ||
+        !prv_is_digit(str[3]) ||
+        !prv_is_digit(str[5]) ||
+        !prv_is_digit(str[6]) ||
+        !prv_is_digit(str[8]) ||
+        !prv_is_digit(str[9])) {
         return false;
     }
 
-    datetime->year = app_cli_clock_parse_u16_4(&str[0]);
-    datetime->month = app_cli_clock_parse_u8_2(&str[5]);
-    datetime->day = app_cli_clock_parse_u8_2(&str[8]);
+    datetime->year = prv_parse_u16_4(&str[0]);
+    datetime->month = prv_parse_u8_2(&str[5]);
+    datetime->day = prv_parse_u8_2(&str[8]);
 
     return true;
 }
 
-static bool app_cli_clock_parse_time(const char* str, app_clock_datetime_t* datetime) {
+static bool prv_parse_time(const char* str, app_clock_datetime_t* datetime) {
     if ((str == NULL) || (datetime == NULL)) {
         return false;
     }
@@ -97,23 +97,23 @@ static bool app_cli_clock_parse_time(const char* str, app_clock_datetime_t* date
         return false;
     }
 
-    if (!app_cli_clock_is_digit(str[0]) ||
-        !app_cli_clock_is_digit(str[1]) ||
-        !app_cli_clock_is_digit(str[3]) ||
-        !app_cli_clock_is_digit(str[4]) ||
-        !app_cli_clock_is_digit(str[6]) ||
-        !app_cli_clock_is_digit(str[7])) {
+    if (!prv_is_digit(str[0]) ||
+        !prv_is_digit(str[1]) ||
+        !prv_is_digit(str[3]) ||
+        !prv_is_digit(str[4]) ||
+        !prv_is_digit(str[6]) ||
+        !prv_is_digit(str[7])) {
         return false;
     }
 
-    datetime->hour = app_cli_clock_parse_u8_2(&str[0]);
-    datetime->minute = app_cli_clock_parse_u8_2(&str[3]);
-    datetime->second = app_cli_clock_parse_u8_2(&str[6]);
+    datetime->hour = prv_parse_u8_2(&str[0]);
+    datetime->minute = prv_parse_u8_2(&str[3]);
+    datetime->second = prv_parse_u8_2(&str[6]);
 
     return true;
 }
 
-static void app_cli_clock_print_datetime(const app_clock_datetime_t* datetime) {
+static void prv_print_datetime(const app_clock_datetime_t* datetime) {
 
     const char* weekday = "???";
 
@@ -141,7 +141,7 @@ static void app_cli_clock_print_datetime(const app_clock_datetime_t* datetime) {
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t read_handler(
+static WSH_SHELL_RET_STATE_t prv_read_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -180,7 +180,7 @@ static WSH_SHELL_RET_STATE_t read_handler(
     }
 
     WSH_SHELL_PRINT_SYS("Date/Time: ");
-    app_cli_clock_print_datetime(&datetime);
+    prv_print_datetime(&datetime);
 
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
@@ -193,7 +193,7 @@ static WSH_SHELL_RET_STATE_t read_handler(
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t set_handler(
+static WSH_SHELL_RET_STATE_t prv_set_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -216,12 +216,12 @@ static WSH_SHELL_RET_STATE_t set_handler(
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
-    if (!app_cli_clock_parse_date(date_text, &datetime)) {
+    if (!prv_parse_date(date_text, &datetime)) {
         WSH_SHELL_PRINT_WARN("Invalid date format: expected YYYY-MM-DD\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
-    if (!app_cli_clock_parse_time(time_text, &datetime)) {
+    if (!prv_parse_time(time_text, &datetime)) {
         WSH_SHELL_PRINT_WARN("Invalid time format: expected HH:MM:SS\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
@@ -242,7 +242,7 @@ static WSH_SHELL_RET_STATE_t set_handler(
     }
 
     WSH_SHELL_PRINT_INFO("Clock updated\n");
-    app_cli_clock_print_datetime(&datetime);
+    prv_print_datetime(&datetime);
 
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
@@ -255,7 +255,7 @@ static WSH_SHELL_RET_STATE_t set_handler(
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t invalidate_handler(
+static WSH_SHELL_RET_STATE_t prv_invalidate_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -284,7 +284,7 @@ static const WshShellCmd_t clock_set_cmd = {
     .Descr = "Set RTC date and time: clock set -d YYYY-MM-DD -t HH:MM:SS",
     .Options = clock_set_opts,
     .OptNum = WSH_SHELL_ARR_LEN(clock_set_opts),
-    .Handler = set_handler,
+    .Handler = prv_set_handler,
 };
 
 static const WshShellCmd_t clock_invalidate_cmd = {
@@ -293,7 +293,7 @@ static const WshShellCmd_t clock_invalidate_cmd = {
     .Descr = "Invalidate current RTC date and time",
     .Options = clock_invalidate_opts,
     .OptNum = WSH_SHELL_ARR_LEN(clock_invalidate_opts),
-    .Handler = invalidate_handler,
+    .Handler = prv_invalidate_handler,
 };
 
 static const WshShellCmd_t* const clock_subcommands[] = {
@@ -307,7 +307,7 @@ const WshShellCmd_t app_cli_clock_cmd = {
     .Descr = "RTC clock and calendar management",
     .Options = clock_read_opts,
     .OptNum = WSH_SHELL_ARR_LEN(clock_read_opts),
-    .Handler = read_handler,
+    .Handler = prv_read_handler,
     .SubCmds = clock_subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(clock_subcommands),
 };

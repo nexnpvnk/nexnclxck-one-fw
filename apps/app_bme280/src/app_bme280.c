@@ -32,7 +32,7 @@ static bool initialized;
 
 /* Return a retry interval for temporary transport unavailability.
  * Zero means the result is not a shared-bus deferral. */
-static uint32_t defer_interval_ms(ui2c_status_t status) {
+static uint32_t prv_defer_interval_ms(ui2c_status_t status) {
     switch (status) {
         case UI2C_STATUS_BUSY:
         case UI2C_STATUS_BUS_BUSY:
@@ -47,7 +47,7 @@ static uint32_t defer_interval_ms(ui2c_status_t status) {
     }
 }
 
-static int8_t init_sensor(void) {
+static int8_t prv_init_sensor(void) {
     port = (bme280_port_t){
         .bus = bsp_i2c_bus(),
         .address = BME280_I2C_ADDR_PRIM,
@@ -81,7 +81,7 @@ static int8_t init_sensor(void) {
     return result;
 }
 
-static int8_t read_sample(struct bme280_data* data) {
+static int8_t prv_read_sample(struct bme280_data* data) {
     int8_t result = bme280_set_sensor_mode(BME280_POWERMODE_FORCED, &sensor);
 
     if (result != BME280_OK) {
@@ -122,11 +122,11 @@ void app_bme280_process(void) {
 
     /* Initialize only when the sensor context is unavailable. */
     if (!initialized) {
-        result = init_sensor();
+        result = prv_init_sensor();
     }
 
     if (result == BME280_OK) {
-        result = read_sample(&data);
+        result = prv_read_sample(&data);
     }
 
     valid = result == BME280_OK;
@@ -136,7 +136,7 @@ void app_bme280_process(void) {
      * even when the initial availability check succeeds.
      */
     if (result != BME280_OK) {
-        uint32_t delay = defer_interval_ms(port.status);
+        uint32_t delay = prv_defer_interval_ms(port.status);
 
         if (delay != 0U) {
             last_start = bsp_time_ms();

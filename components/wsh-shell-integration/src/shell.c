@@ -26,11 +26,11 @@ static const WshShellUser_t shell_users[] = {
 };
 
 #if WSH_SHELL_HISTORY
-static WshShellHistory_t shell_history_read(void) {
+static WshShellHistory_t prv_shell_history_read(void) {
     return shell_history;
 }
 
-static void shell_history_write(WshShellHistory_t history) {
+static void prv_shell_history_write(WshShellHistory_t history) {
     shell_history = history;
 }
 #endif
@@ -51,7 +51,7 @@ bool shell_init(void) {
     }
 
 #if WSH_SHELL_HISTORY
-    WshShellHistory_Init(&shell.HistoryIO, shell_history_read, shell_history_write);
+    WshShellHistory_Init(&shell.HistoryIO, prv_shell_history_read, prv_shell_history_write);
 #endif
 
     return true;

@@ -42,7 +42,7 @@ static const WshShellOption_t set_opts[] = {
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
-static WSH_SHELL_RET_STATE_t print_status(void) {
+static WSH_SHELL_RET_STATE_t prv_print_status(void) {
     app_display_status_t status;
     if (!app_display_get_status(&status)) {
         WSH_SHELL_PRINT_ERR("Display unavailable; check startup profile\n");
@@ -72,7 +72,7 @@ static WSH_SHELL_RET_STATE_t print_status(void) {
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t read_handler(
+static WSH_SHELL_RET_STATE_t prv_read_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -83,7 +83,7 @@ static WSH_SHELL_RET_STATE_t read_handler(
     if (args_result != APP_CLI_ARGS_READY) {
         return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    return print_status();
+    return prv_print_status();
 }
 
 /**
@@ -94,7 +94,7 @@ static WSH_SHELL_RET_STATE_t read_handler(
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t set_handler(
+static WSH_SHELL_RET_STATE_t prv_set_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -161,7 +161,7 @@ static WSH_SHELL_RET_STATE_t set_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     WSH_SHELL_PRINT_INFO("Display parameters accepted\n");
-    return print_status();
+    return prv_print_status();
 }
 
 static const WshShellCmd_t set_cmd = {
@@ -170,7 +170,7 @@ static const WshShellCmd_t set_cmd = {
     .Descr = "Set display: display set [-b <0..100%>] [-r <Hz>] [-t <us>]",
     .Options = set_opts,
     .OptNum = WSH_SHELL_ARR_LEN(set_opts),
-    .Handler = set_handler,
+    .Handler = prv_set_handler,
 };
 
 static const WshShellCmd_t* const subcommands[] = {&set_cmd};
@@ -181,7 +181,7 @@ const WshShellCmd_t app_cli_display_cmd = {
     .Descr = "Nixie display status and parameters",
     .Options = read_opts,
     .OptNum = WSH_SHELL_ARR_LEN(read_opts),
-    .Handler = read_handler,
+    .Handler = prv_read_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),
 };

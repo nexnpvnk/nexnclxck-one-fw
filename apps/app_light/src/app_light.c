@@ -224,10 +224,10 @@ void app_light_process(void) {
          * frame accepted by the physical transport. */
         pending = !have_sent;
 
-        for (uint8_t i = 0U; i < led_count; ++i) {
-            ledfx_rgb_t color = ledfx_color_scale(pixels[i], brightness);
+        for (uint8_t idx = 0U; idx < led_count; ++idx) {
+            ledfx_rgb_t color = ledfx_color_scale(pixels[idx], brightness);
 
-            if (color.r != last_sent[i].r || color.g != last_sent[i].g || color.b != last_sent[i].b) {
+            if (color.r != last_sent[idx].r || color.g != last_sent[idx].g || color.b != last_sent[idx].b) {
                 pending = true;
             }
         }
@@ -243,10 +243,10 @@ void app_light_process(void) {
      */
     bsp_ws2812_rgb_t output[BSP_WS2812_MAX_LEDS];
 
-    for (uint8_t i = 0U; i < led_count; ++i) {
-        ledfx_rgb_t color = ledfx_color_scale(pixels[i], brightness);
+    for (uint8_t idx = 0U; idx < led_count; ++idx) {
+        ledfx_rgb_t color = ledfx_color_scale(pixels[idx], brightness);
 
-        output[i] = (bsp_ws2812_rgb_t){
+        output[idx] = (bsp_ws2812_rgb_t){
             .r = color.r,
             .g = color.g,
             .b = color.b,

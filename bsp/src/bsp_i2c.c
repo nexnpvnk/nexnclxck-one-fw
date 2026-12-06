@@ -8,7 +8,7 @@
 static ui2c_stm32f0_t sensor_bus;
 static uint32_t last_init_attempt_ms;
 
-static uint32_t time_ms(void* arg) {
+static uint32_t prv_time_ms(void* arg) {
     (void)arg;
     return bsp_time_ms();
 }
@@ -30,7 +30,7 @@ bool bsp_i2c_init(void) {
     };
 
     const ui2c_config_t config = {
-        .time_ms = time_ms,
+        .time_ms = prv_time_ms,
         .timeout_ms = 100,
     };
 

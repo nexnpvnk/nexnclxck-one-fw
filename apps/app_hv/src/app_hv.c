@@ -61,7 +61,7 @@ static struct {
     volatile bool have_sample;
 } hv;
 
-static void trip(app_hv_fault_t reason) {
+static void prv_trip(app_hv_fault_t reason) {
     if (hv.state != APP_HV_FAULT) {
         hv.fault = reason;
         hv.last_attempt_ms = bsp_time_ms();
@@ -73,7 +73,7 @@ static void trip(app_hv_fault_t reason) {
     hv.integral_q16 = 0;
 }
 
-static void control_step(void) {
+static void prv_control_step(void) {
     uint32_t goal_mv = (uint32_t)hv.target_v * 1000U;
 
     /* A new target starts a transition, preserving the operating integral.
@@ -94,7 +94,7 @@ static void control_step(void) {
         }
 
         if (hv.start_steps >= HV_START_TIMEOUT_STEPS && hv.filtered_mv + 10000U < goal_mv) {
-            trip(APP_HV_FAULT_NO_REGULATION);
+            prv_trip(APP_HV_FAULT_NO_REGULATION);
             return;
         }
     }
@@ -138,7 +138,7 @@ static void control_step(void) {
 
     /* Q16 permille -> Q16 fraction; BSP rounds directly to the PWM timer tick. */
     if (!bsp_hv_set_duty_q16(((uint32_t)duty_q16 + 500U) / 1000U)) {
-        trip(APP_HV_FAULT_BSP);
+        prv_trip(APP_HV_FAULT_BSP);
         return;
     }
 
@@ -159,7 +159,7 @@ static void control_step(void) {
 }
 
 /* Called from ADC interrupt context at BSP_HV_SAMPLE_RATE_HZ. */
-static void on_sample(uint32_t voltage_mv, bsp_hv_fault_t fault, bool valid, void* arg) {
+static void prv_on_sample(uint32_t voltage_mv, bsp_hv_fault_t fault, bool valid, void* arg) {
     (void)arg;
 
     if (valid) {
@@ -177,7 +177,7 @@ static void on_sample(uint32_t voltage_mv, bsp_hv_fault_t fault, bool valid, voi
     }
 
     if (fault != BSP_HV_FAULT_NONE) {
-        trip(APP_HV_FAULT_BSP);
+        prv_trip(APP_HV_FAULT_BSP);
         return;
     }
 
@@ -186,11 +186,11 @@ static void on_sample(uint32_t voltage_mv, bsp_hv_fault_t fault, bool valid, voi
         return;
     }
 
-    control_step();
+    prv_control_step();
 }
 
 /* Foreground only. OFF/FAULT keeps ADC control inactive until all PI state is ready. */
-static bool start(void) {
+static bool prv_start(void) {
     if (!hv.have_sample) {
         return false;
     }
@@ -207,7 +207,7 @@ static bool start(void) {
 
     /* A BSP trip can precede foreground fault processing. */
     if (hv.state == APP_HV_STARTING || hv.state == APP_HV_RUNNING) {
-        trip(APP_HV_FAULT_BSP);
+        prv_trip(APP_HV_FAULT_BSP);
     }
 
     if (!bsp_hv_set_enabled(true)) {
@@ -235,7 +235,7 @@ bool app_hv_init(void) {
     hv.fault = APP_HV_FAULT_NONE;
     hv.target_v = APP_HV_DEFAULT_VOLTAGE_V;
 
-    if (!bsp_hv_init(on_sample, NULL)) {
+    if (!bsp_hv_init(prv_on_sample, NULL)) {
         hv.state = APP_HV_FAULT;
         hv.fault = APP_HV_FAULT_INIT;
         return false;
@@ -265,7 +265,7 @@ void app_hv_process(void) {
 
     bsp_hv_fault_t fault = bsp_hv_process();
     if (fault != BSP_HV_FAULT_NONE && hv.state != APP_HV_FAULT) {
-        trip(APP_HV_FAULT_BSP);
+        prv_trip(APP_HV_FAULT_BSP);
     }
 
     if (!hv.requested_enabled || !hv.have_sample || (hv.state != APP_HV_OFF && hv.state != APP_HV_FAULT)) {
@@ -280,7 +280,7 @@ void app_hv_process(void) {
     uint32_t now = bsp_time_ms();
     if ((uint32_t)(now - hv.last_attempt_ms) >= HV_RETRY_DELAY_MS) {
         hv.last_attempt_ms = now;
-        (void)start(); /* BSP checks fresh ADC, OVP and PWM readiness. */
+        (void)prv_start(); /* BSP checks fresh ADC, OVP and PWM readiness. */
     }
 }
 
@@ -317,7 +317,7 @@ bool app_hv_set_enabled(bool enabled) {
     }
 
     hv.last_attempt_ms = bsp_time_ms();
-    (void)start(); /* If not ready yet, the accepted request remains queued. */
+    (void)prv_start(); /* If not ready yet, the accepted request remains queued. */
     return true;
 }
 

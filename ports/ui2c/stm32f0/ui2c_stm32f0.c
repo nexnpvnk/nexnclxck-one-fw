@@ -5,7 +5,7 @@
 #define UI2C_DMA_BITS    (I2C_CR1_TXDMAEN | I2C_CR1_RXDMAEN)
 #define UI2C_CLEAR_FLAGS (I2C_ICR_NACKCF | I2C_ICR_STOPCF | I2C_ICR_BERRCF | I2C_ICR_ARLOCF | I2C_ICR_OVRCF)
 
-static ui2c_lock_key_t lock(ui2c_t* bus) {
+static ui2c_lock_key_t prv_lock(ui2c_t* bus) {
     (void)bus;
     uint32_t key = __get_PRIMASK();
     __disable_irq();
@@ -13,45 +13,45 @@ static ui2c_lock_key_t lock(ui2c_t* bus) {
     return key;
 }
 
-static void unlock(ui2c_t* bus, ui2c_lock_key_t key) {
+static void prv_unlock(ui2c_t* bus, ui2c_lock_key_t key) {
     (void)bus;
     __DMB();
     __set_PRIMASK((uint32_t)key);
 }
 
-static uint32_t dma_shift(const ui2c_stm32f0_dma_t* dma) {
+static uint32_t prv_dma_shift(const ui2c_stm32f0_dma_t* dma) {
     return 4U * (dma->number - 1U);
 }
 
-static void dma_disable(const ui2c_stm32f0_dma_t* dma) {
+static void prv_dma_disable(const ui2c_stm32f0_dma_t* dma) {
     if (dma->channel != NULL) {
         dma->channel->CCR &= ~DMA_CCR_EN;
         (void)dma->channel->CCR;
         __DSB();
         /* ES0202 2.4.1: disable first; do not clear the global interrupt flag. */
-        DMA1->IFCR = 0xEU << dma_shift(dma);
+        DMA1->IFCR = 0xEU << prv_dma_shift(dma);
     }
 }
 
-static void stop_dma(ui2c_stm32f0_t* port) {
+static void prv_stop_dma(ui2c_stm32f0_t* port) {
     port->hw.instance->CR1 &= ~UI2C_DMA_BITS;
     if (port->dma != NULL) {
-        dma_disable(port->dma);
+        prv_dma_disable(port->dma);
         port->dma = NULL;
     }
 }
 
-static void quiesce(ui2c_stm32f0_t* port) {
+static void prv_quiesce(ui2c_stm32f0_t* port) {
     I2C_TypeDef* hw = port->hw.instance;
     hw->CR1 &= ~(UI2C_IRQ_BITS | UI2C_DMA_BITS);
-    stop_dma(port);
+    prv_stop_dma(port);
     port->left = 0U;
     port->pending_error = UI2C_STATUS_OK;
 }
 
-static void release_transfer(ui2c_stm32f0_t* port) {
+static void prv_release_transfer(ui2c_stm32f0_t* port) {
     I2C_TypeDef* hw = port->hw.instance;
-    quiesce(port);
+    prv_quiesce(port);
     /* STOP or ARLO already ended local ownership. Keep PE/BUSY observation
      * intact: another controller may still be using the bus. */
     hw->CR2 = 0U;
@@ -62,14 +62,14 @@ static void release_transfer(ui2c_stm32f0_t* port) {
     /* Any prefetched TX byte is flushed by start_transfer, after BUSY check. */
 }
 
-static void abort_transfer(ui2c_t* bus) {
+static void prv_abort_transfer(ui2c_t* bus) {
     ui2c_stm32f0_t* port = bus->port;
     I2C_TypeDef* hw = port->hw.instance;
     if ((hw->ISR & (I2C_ISR_ARLO | I2C_ISR_STOPF)) != 0U) {
-        release_transfer(port);
+        prv_release_transfer(port);
         return;
     }
-    quiesce(port);
+    prv_quiesce(port);
     /* Forced local reset for an unfinished transfer. No GPIO recovery.
      * Keep PE low for >=3 APB cycles; readbacks/DSB and register writes ensure it. */
     hw->CR1 &= ~I2C_CR1_PE;
@@ -81,19 +81,19 @@ static void abort_transfer(ui2c_t* bus) {
     hw->CR1 |= I2C_CR1_PE;
 }
 
-static void finish(ui2c_stm32f0_t* port, ui2c_status_t result) {
+static void prv_finish(ui2c_stm32f0_t* port, ui2c_status_t result) {
     if ((port->hw.instance->ISR & (I2C_ISR_ARLO | I2C_ISR_STOPF)) != 0U) {
-        release_transfer(port);
+        prv_release_transfer(port);
     } else {
-        abort_transfer(&port->bus);
+        prv_abort_transfer(&port->bus);
     }
     ui2c_port_complete(&port->bus, result);
 }
 
-static void start_dma(ui2c_stm32f0_t* port, const ui2c_stm32f0_dma_t* dma, bool read) {
+static void prv_start_dma(ui2c_stm32f0_t* port, const ui2c_stm32f0_dma_t* dma, bool read) {
     I2C_TypeDef* hw = port->hw.instance;
     const ui2c_msg_t* msg = &port->bus.msgs[port->index];
-    dma_disable(dma);
+    prv_dma_disable(dma);
     DMA_Channel_TypeDef* ch = dma->channel;
     ch->CPAR = (uint32_t)(uintptr_t)(read ? &hw->RXDR : &hw->TXDR);
     ch->CMAR = (uint32_t)(uintptr_t)(read ? &msg->data.rx[port->offset] : &msg->data.tx[port->offset]);
@@ -109,7 +109,7 @@ static void start_dma(ui2c_stm32f0_t* port, const ui2c_stm32f0_dma_t* dma, bool 
 
 /* The outgoing boundary decides RELOAD, not whether this is the first message.
  * Never insert an unrequested START to work around a hardware length limit. */
-static void start_chunk(ui2c_stm32f0_t* port, bool start) {
+static void prv_start_chunk(ui2c_stm32f0_t* port, bool start) {
     I2C_TypeDef* hw = port->hw.instance;
     const ui2c_msg_t* msg = &port->bus.msgs[port->index];
     size_t remaining = msg->len - port->offset;
@@ -138,7 +138,7 @@ static void start_chunk(ui2c_stm32f0_t* port, bool start) {
     uint16_t threshold = port->hw.dma_threshold == 0U ? 16U : port->hw.dma_threshold;
 
     if (dma->channel != NULL && port->left >= threshold && port->left > 1U) {
-        start_dma(port, dma, read);
+        prv_start_dma(port, dma, read);
     } else if (port->left != 0U) {
         hw->CR1 |= read ? I2C_CR1_RXIE : I2C_CR1_TXIE;
     }
@@ -164,7 +164,7 @@ static void start_chunk(ui2c_stm32f0_t* port, bool start) {
     hw->CR2 = cr2;
 }
 
-static ui2c_status_t start_transfer(ui2c_t* bus) {
+static ui2c_status_t prv_start_transfer(ui2c_t* bus) {
     ui2c_stm32f0_t* port = bus->port;
     I2C_TypeDef* hw = port->hw.instance;
     if ((hw->CR1 & I2C_CR1_PE) == 0U) {
@@ -183,18 +183,18 @@ static ui2c_status_t start_transfer(ui2c_t* bus) {
     port->offset = 0U;
     port->dma = NULL;
     port->pending_error = UI2C_STATUS_OK;
-    start_chunk(port, true);
+    prv_start_chunk(port, true);
     return UI2C_STATUS_OK;
 }
 
 static const ui2c_port_ops_t ops = {
-    .lock = lock,
-    .unlock = unlock,
-    .start = start_transfer,
-    .abort = abort_transfer,
+    .lock = prv_lock,
+    .unlock = prv_unlock,
+    .start = prv_start_transfer,
+    .abort = prv_abort_transfer,
 };
 
-static bool valid_dma(const ui2c_stm32f0_dma_t* dma, bool read) {
+static bool prv_valid_dma(const ui2c_stm32f0_dma_t* dma, bool read) {
     if (dma->channel == NULL) {
         return true;
     }
@@ -218,8 +218,8 @@ ui2c_status_t ui2c_stm32f0_init(ui2c_stm32f0_t* port, const ui2c_stm32f0_config_
     if (port == NULL ||
         hw == NULL ||
         hw->instance == NULL ||
-        !valid_dma(&hw->tx_dma, false) ||
-        !valid_dma(&hw->rx_dma, true) ||
+        !prv_valid_dma(&hw->tx_dma, false) ||
+        !prv_valid_dma(&hw->rx_dma, true) ||
         (hw->tx_dma.channel != NULL && hw->tx_dma.channel == hw->rx_dma.channel)) {
         return UI2C_STATUS_INVALID_ARG;
     }
@@ -245,22 +245,22 @@ ui2c_status_t ui2c_stm32f0_init(ui2c_stm32f0_t* port, const ui2c_stm32f0_config_
     if (status != UI2C_STATUS_OK) {
         return status;
     }
-    ui2c_lock_key_t key = lock(&port->bus);
-    dma_disable(&port->hw.tx_dma);
-    dma_disable(&port->hw.rx_dma);
+    ui2c_lock_key_t key = prv_lock(&port->bus);
+    prv_dma_disable(&port->hw.tx_dma);
+    prv_dma_disable(&port->hw.rx_dma);
     /* Disable address recognition without resetting PE or losing BUSY.
      * RM0091 permits clearing OA1EN/OA2EN while the peripheral is enabled. */
     hw->instance->OAR1 &= ~I2C_OAR1_OA1EN;
     hw->instance->OAR2 &= ~I2C_OAR2_OA2EN;
     hw->instance->CR1 &= ~(I2C_CR1_GCEN | I2C_CR1_SBC);
-    quiesce(port);
+    prv_quiesce(port);
     hw->instance->ICR = UI2C_CLEAR_FLAGS;
-    unlock(&port->bus, key);
+    prv_unlock(&port->bus, key);
     return UI2C_STATUS_OK;
 }
 
 /* Called with all port IRQs serialized. One hardware event snapshot per call. */
-static void service(ui2c_stm32f0_t* port) {
+static void prv_service(ui2c_stm32f0_t* port) {
     I2C_TypeDef* hw = port->hw.instance;
     if (port->bus.state != UI2C_ACTIVE) {
         hw->ICR = UI2C_CLEAR_FLAGS;
@@ -268,7 +268,7 @@ static void service(ui2c_stm32f0_t* port) {
     }
     uint32_t flags = hw->ISR;
     if ((flags & I2C_ISR_ARLO) != 0U) {
-        finish(port, UI2C_STATUS_ARBITRATION_LOST);
+        prv_finish(port, UI2C_STATUS_ARBITRATION_LOST);
         return;
     }
     /* ES0202 2.12.8: spurious BERR in controller mode does not stop transfer. */
@@ -276,22 +276,22 @@ static void service(ui2c_stm32f0_t* port) {
         hw->ICR = I2C_ICR_BERRCF;
     }
     if ((flags & I2C_ISR_OVR) != 0U) {
-        finish(port, UI2C_STATUS_IO_ERROR);
+        prv_finish(port, UI2C_STATUS_IO_ERROR);
         return;
     }
-    if (port->dma != NULL && (DMA1->ISR & (8U << dma_shift(port->dma))) != 0U) {
-        finish(port, UI2C_STATUS_IO_ERROR);
+    if (port->dma != NULL && (DMA1->ISR & (8U << prv_dma_shift(port->dma))) != 0U) {
+        prv_finish(port, UI2C_STATUS_IO_ERROR);
         return;
     }
     if ((flags & I2C_ISR_NACKF) != 0U) {
         port->pending_error = UI2C_STATUS_NACK;
-        stop_dma(port);
+        prv_stop_dma(port);
         hw->CR1 &= ~(I2C_CR1_TXIE | I2C_CR1_RXIE | I2C_CR1_TCIE);
         hw->ICR = I2C_ICR_NACKCF;
     }
     if (port->pending_error != UI2C_STATUS_OK) {
         if ((flags & I2C_ISR_STOPF) != 0U) {
-            finish(port, port->pending_error);
+            prv_finish(port, port->pending_error);
         }
         return; /* Hardware generates STOP after NACK; timeout bounds failure. */
     }
@@ -316,55 +316,55 @@ static void service(ui2c_stm32f0_t* port) {
             hw->CR1 &= ~(I2C_CR1_STOPIE | I2C_CR1_TCIE);
             return;
         }
-        stop_dma(port);
+        prv_stop_dma(port);
         __DMB();
         port->offset += port->dma_count;
         port->left = 0U;
     }
     if (port->left != 0U) {
-        finish(port, UI2C_STATUS_BUS_ERROR);
+        prv_finish(port, UI2C_STATUS_BUS_ERROR);
         return;
     }
     if ((flags & I2C_ISR_STOPF) != 0U) {
         bool complete = port->index + 1U == port->bus.num_msgs && port->offset == msg->len;
-        finish(port, complete ? UI2C_STATUS_OK : UI2C_STATUS_BUS_ERROR);
+        prv_finish(port, complete ? UI2C_STATUS_OK : UI2C_STATUS_BUS_ERROR);
         return;
     }
     if (((flags & I2C_ISR_TCR) != 0U) != port->reload) {
-        finish(port, UI2C_STATUS_BUS_ERROR);
+        prv_finish(port, UI2C_STATUS_BUS_ERROR);
         return;
     }
     bool start = !port->reload;
     if (port->offset == msg->len) {
         if (port->boundary == UI2C_BOUNDARY_STOP || (start != (port->boundary == UI2C_BOUNDARY_RESTART))) {
-            finish(port, UI2C_STATUS_BUS_ERROR);
+            prv_finish(port, UI2C_STATUS_BUS_ERROR);
             return;
         }
         ++port->index;
         port->offset = 0U;
     } else if (start) {
-        finish(port, UI2C_STATUS_BUS_ERROR);
+        prv_finish(port, UI2C_STATUS_BUS_ERROR);
         return;
     }
-    start_chunk(port, start);
+    prv_start_chunk(port, start);
 }
 
 void ui2c_stm32f0_irq(ui2c_stm32f0_t* port) {
     if (port == NULL || port->bus.ops == NULL) {
         return;
     }
-    ui2c_lock_key_t key = lock(&port->bus);
-    service(port);
-    unlock(&port->bus, key);
+    ui2c_lock_key_t key = prv_lock(&port->bus);
+    prv_service(port);
+    prv_unlock(&port->bus, key);
 }
 
 void ui2c_stm32f0_dma_irq(ui2c_stm32f0_t* port) {
     if (port == NULL || port->bus.ops == NULL) {
         return;
     }
-    ui2c_lock_key_t key = lock(&port->bus);
+    ui2c_lock_key_t key = prv_lock(&port->bus);
     if (port->dma != NULL) {
-        uint32_t shift = dma_shift(port->dma);
+        uint32_t shift = prv_dma_shift(port->dma);
         uint32_t flags = DMA1->ISR >> shift;
         if ((flags & (8U | 2U)) != 0U) {
             if ((flags & 8U) == 0U) {
@@ -372,8 +372,8 @@ void ui2c_stm32f0_dma_irq(ui2c_stm32f0_t* port) {
             }
             port->hw.instance->CR1 |= I2C_CR1_STOPIE | I2C_CR1_TCIE;
             /* Both IRQ vectors share error precedence (ARLO before DMA TE). */
-            service(port);
+            prv_service(port);
         }
     }
-    unlock(&port->bus, key);
+    prv_unlock(&port->bus, key);
 }

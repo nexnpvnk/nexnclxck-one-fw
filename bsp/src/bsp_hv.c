@@ -74,7 +74,7 @@ static struct {
     void* callback_arg;
 } hv;
 
-static uint32_t adc_to_voltage(uint16_t raw) {
+static uint32_t prv_adc_to_voltage(uint16_t raw) {
     return ((uint32_t)raw * BSP_HV_VDDA_MV * BSP_HV_DIVIDER_RATIO + BSP_HV_ADC_MAX / 2U) / BSP_HV_ADC_MAX;
 }
 
@@ -82,7 +82,7 @@ static uint32_t adc_to_voltage(uint16_t raw) {
  * periods per sample removes the slow phase walk of an independent 2 kHz
  * trigger. At nominal duty the sample window lies inside MOSFET on-time,
  * away from switching edges. TIM17 has no internal trigger route to TIM3. */
-static void synchronize_sampling(void) {
+static void prv_synchronize_sampling(void) {
     uint32_t period = TIM17->ARR + 1U;
     uint32_t cycles = (PLATFORM_HCLK_HZ / BSP_HV_SAMPLE_RATE_HZ + period / 2U) / period;
     uint32_t sample_ticks = period * cycles;
@@ -100,7 +100,7 @@ static void synchronize_sampling(void) {
     __set_PRIMASK(key);
 }
 
-static void pwm_disable(void) {
+static void prv_pwm_disable(void) {
     /* Fault handlers may call this before TIM17 has been initialized. */
     if ((RCC->APB2ENR & RCC_APB2ENR_TIM17EN) != 0U) {
         /* Inhibit the output before resetting CCR1 and loading the preload. */
@@ -120,11 +120,11 @@ static void pwm_disable(void) {
     hv.ovp_samples = 0U;
 }
 
-static void trip(bsp_hv_fault_t reason) {
+static void prv_trip(bsp_hv_fault_t reason) {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
 
-    pwm_disable();
+    prv_pwm_disable();
 
     if (hv.fault == BSP_HV_FAULT_NONE) {
         hv.fault = reason;
@@ -134,10 +134,10 @@ static void trip(bsp_hv_fault_t reason) {
 }
 
 void bsp_hv_shutdown(void) {
-    trip(BSP_HV_FAULT_SHUTDOWN);
+    prv_trip(BSP_HV_FAULT_SHUTDOWN);
 }
 
-static bool adc_wait(volatile uint32_t* reg, uint32_t mask, uint32_t value) {
+static bool prv_adc_wait(volatile uint32_t* reg, uint32_t mask, uint32_t value) {
     uint32_t start = bsp_time_ms();
     while ((*reg & mask) != value) {
         if ((uint32_t)(bsp_time_ms() - start) >= BSP_HV_ADC_INIT_TIMEOUT_MS) {
@@ -169,7 +169,7 @@ bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
         ADC1->SMPR != BSP_HV_ADC_SAMPLE_TIME ||
         ADC1->CFGR1 != (ADC_CFGR1_EXTSEL_0 | ADC_CFGR1_EXTSEL_1 | ADC_CFGR1_EXTEN_0 | ADC_CFGR1_OVRMOD) ||
         ADC1->CR != 0U) {
-        trip(BSP_HV_FAULT_INIT);
+        prv_trip(BSP_HV_FAULT_INIT);
         return false;
     }
 
@@ -180,7 +180,7 @@ bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
     if ((TIM17->CCER & TIM_CCER_CC1P) == 0U ||
         (TIM17->CR2 & TIM_CR2_OIS1) == 0U ||
         (TIM17->BDTR & TIM_BDTR_OSSI) == 0U) {
-        trip(BSP_HV_FAULT_INIT);
+        prv_trip(BSP_HV_FAULT_INIT);
         return false;
     }
 
@@ -191,13 +191,13 @@ bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
     hv.enabled = false;
     hv.samples = 0U;
 
-    pwm_disable();
+    prv_pwm_disable();
 
     /* Calibration requires ADEN=0 and DMAEN=0. TIM3 is still stopped. */
     ADC1->IER = 0U;
     ADC1->CR |= ADC_CR_ADCAL;
-    if (!adc_wait(&ADC1->CR, ADC_CR_ADCAL, 0U)) {
-        trip(BSP_HV_FAULT_INIT);
+    if (!prv_adc_wait(&ADC1->CR, ADC_CR_ADCAL, 0U)) {
+        prv_trip(BSP_HV_FAULT_INIT);
         return false;
     }
 
@@ -210,7 +210,7 @@ bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
     while ((ADC1->ISR & ADC_ISR_ADRDY) == 0U) {
         ADC1->CR |= ADC_CR_ADEN;
         if ((uint32_t)(bsp_time_ms() - start) >= BSP_HV_ADC_INIT_TIMEOUT_MS) {
-            trip(BSP_HV_FAULT_INIT);
+            prv_trip(BSP_HV_FAULT_INIT);
             return false;
         }
     }
@@ -222,7 +222,7 @@ bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
     TIM17->CCER |= TIM_CCER_CC1E;
     TIM17->CR1 |= TIM_CR1_CEN; /* MOE stays clear until bsp_hv_set_enabled(true). */
 
-    pwm_disable();
+    prv_pwm_disable();
 
     hv.last_sample_ms = bsp_time_ms();
     hv.initialized = true;
@@ -232,7 +232,7 @@ bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
     ADC1->IER = ADC_IER_EOCIE | ADC_IER_OVRIE | ADC_IER_AWDIE;
     __DMB();
     ADC1->CR |= ADC_CR_ADSTART; /* Arm the external trigger, then start its source. */
-    synchronize_sampling();
+    prv_synchronize_sampling();
 
     return true;
 }
@@ -246,7 +246,7 @@ bool bsp_hv_set_enabled(bool enabled) {
     __disable_irq();
 
     if (!enabled) {
-        pwm_disable();
+        prv_pwm_disable();
         __set_PRIMASK(primask);
         return true;
     }
@@ -269,7 +269,7 @@ bool bsp_hv_set_enabled(bool enabled) {
 
     if (ready) {
         if (!hv.enabled) {
-            pwm_disable();
+            prv_pwm_disable();
             hv.fault = BSP_HV_FAULT_NONE;
         }
         /* Only the ADC confirmation path may release a temporary OVP hold. */
@@ -369,7 +369,7 @@ bsp_hv_fault_t bsp_hv_process(void) {
         uint32_t last_sample_ms = hv.last_sample_ms;
         uint32_t now = bsp_time_ms();
         if ((uint32_t)(now - last_sample_ms) > BSP_HV_ADC_TIMEOUT_MS && last_sample_ms == hv.last_sample_ms) {
-            trip(BSP_HV_FAULT_TIMEOUT);
+            prv_trip(BSP_HV_FAULT_TIMEOUT);
         }
     }
     return hv.fault;
@@ -405,7 +405,7 @@ void bsp_hv_adc_irq(void) {
         return;
     }
 
-    uint32_t voltage = adc_to_voltage(raw);
+    uint32_t voltage = prv_adc_to_voltage(raw);
 
     hv.adc_raw = raw;
     hv.voltage_mv = voltage;
@@ -415,7 +415,7 @@ void bsp_hv_adc_irq(void) {
     if (hv.fault == BSP_HV_FAULT_NONE) {
         if (high) {
             if (++hv.ovp_samples >= BSP_HV_OVP_CONFIRM_SAMPLES) {
-                trip(BSP_HV_FAULT_OVERVOLTAGE);
+                prv_trip(BSP_HV_FAULT_OVERVOLTAGE);
             }
         } else {
             hv.ovp_samples = 0U;
@@ -435,7 +435,7 @@ void bsp_hv_adc_irq(void) {
     }
 }
 
-static void adc_hw_init(void) {
+static void prv_adc_hw_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
     RCC->AHBENR |= RCC_AHBENR_GPIOAEN;
     (void)RCC->APB2ENR;
@@ -456,7 +456,7 @@ static void adc_hw_init(void) {
     NVIC_EnableIRQ(ADC1_COMP_IRQn);
 }
 
-static void sample_timer_hw_init(void) {
+static void prv_sample_timer_hw_init(void) {
     RCC->APB1ENR |= RCC_APB1ENR_TIM3EN;
     (void)RCC->APB1ENR;
     TIM3->CR1 = 0U;
@@ -471,7 +471,7 @@ static void sample_timer_hw_init(void) {
     TIM3->CR2 = TIM_CR2_MMS_1; /* Update event drives TRGO. */
 }
 
-static void pwm_hw_init(void) {
+static void prv_pwm_hw_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_TIM17EN;
     (void)RCC->APB2ENR;
     TIM17->CR1 = TIM_CR1_ARPE;
@@ -500,9 +500,9 @@ static void pwm_hw_init(void) {
 }
 
 void bsp_hv_hw_init(void) {
-    adc_hw_init();
-    sample_timer_hw_init();
-    pwm_hw_init();
+    prv_adc_hw_init();
+    prv_sample_timer_hw_init();
+    prv_pwm_hw_init();
 }
 
 void bsp_hv_pwm_irq(void) {
@@ -512,6 +512,6 @@ void bsp_hv_pwm_irq(void) {
     TIM17->DIER &= ~TIM_DIER_UIE;
     TIM17->SR = ~TIM_SR_UIF;
     if (hv.initialized) {
-        synchronize_sampling();
+        prv_synchronize_sampling();
     }
 }

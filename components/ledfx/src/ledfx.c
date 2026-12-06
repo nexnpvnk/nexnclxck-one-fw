@@ -4,12 +4,12 @@
 #include <stdint.h>
 
 /* Map speed 0..255 to an effect-specific period. */
-static uint32_t period_ms(uint8_t speed, uint32_t slow_ms, uint32_t fast_ms) {
+static uint32_t prv_period_ms(uint8_t speed, uint32_t slow_ms, uint32_t fast_ms) {
     return slow_ms - ((slow_ms - fast_ms) * speed) / 255U;
 }
 
 /* Stateless pseudorandom mixing for deterministic flicker. */
-static uint32_t hash32(uint32_t value) {
+static uint32_t prv_hash32(uint32_t value) {
     value ^= value >> 16U;
     value *= 0x7FEB352DU;
     value ^= value >> 15U;
@@ -24,7 +24,7 @@ static uint32_t hash32(uint32_t value) {
  * \param[in]       period: Nonzero cycle duration in milliseconds, at least `2`
  * \return          Waveform level in the range `0..255`
  */
-static uint8_t triangle8(uint64_t elapsed_ms, uint32_t period) {
+static uint8_t prv_triangle8(uint64_t elapsed_ms, uint32_t period) {
     uint32_t phase = (uint32_t)(elapsed_ms % period);
     uint32_t half = period / 2U;
 
@@ -44,15 +44,15 @@ static uint8_t triangle8(uint64_t elapsed_ms, uint32_t period) {
 uint32_t ledfx_effect_period_ms(ledfx_effect_t effect, uint8_t speed) {
     switch (effect) {
         case LEDFX_EFFECT_BREATH:
-            return period_ms(speed, 6000U, 1200U);
+            return prv_period_ms(speed, 6000U, 1200U);
         case LEDFX_EFFECT_RAINBOW:
-            return period_ms(speed, 12000U, 1500U);
+            return prv_period_ms(speed, 12000U, 1500U);
         case LEDFX_EFFECT_FADE:
-            return period_ms(speed, 8000U, 1200U);
+            return prv_period_ms(speed, 8000U, 1200U);
         case LEDFX_EFFECT_FLICKER:
-            return period_ms(speed, 240U, 35U);
+            return prv_period_ms(speed, 240U, 35U);
         case LEDFX_EFFECT_COMET:
-            return period_ms(speed, 350U, 65U);
+            return prv_period_ms(speed, 350U, 65U);
         default:
             return 0U;
     }
@@ -77,19 +77,19 @@ bool ledfx_render(const ledfx_config_t* config, ledfx_rgb_t* pixels, size_t coun
 
     switch (config->effect) {
         case LEDFX_EFFECT_STATIC:
-            for (size_t i = 0; i < count; ++i) {
-                pixels[i] = config->primary;
+            for (size_t idx = 0; idx < count; ++idx) {
+                pixels[idx] = config->primary;
             }
             break;
 
         case LEDFX_EFFECT_BREATH: {
-            uint8_t amplitude = triangle8(elapsed_ms, period);
+            uint8_t amplitude = prv_triangle8(elapsed_ms, period);
             uint8_t level = (uint8_t)(8U + ((uint32_t)amplitude * 247U) / 255U);
 
             ledfx_rgb_t color = ledfx_color_scale(config->primary, level);
 
-            for (size_t i = 0; i < count; ++i) {
-                pixels[i] = color;
+            for (size_t idx = 0; idx < count; ++idx) {
+                pixels[idx] = color;
             }
             break;
         }
@@ -98,21 +98,21 @@ bool ledfx_render(const ledfx_config_t* config, ledfx_rgb_t* pixels, size_t coun
             uint32_t phase = (uint32_t)(elapsed_ms % period);
             uint8_t offset = (uint8_t)((phase * 256U) / period);
 
-            for (size_t i = 0; i < count; ++i) {
-                uint8_t hue = (uint8_t)(((uint32_t)i * 256U) / count + offset);
+            for (size_t idx = 0; idx < count; ++idx) {
+                uint8_t hue = (uint8_t)(((uint32_t)idx * 256U) / count + offset);
 
-                pixels[i] = ledfx_hsv_to_rgb((ledfx_hsv_t){hue, 255U, 255U});
+                pixels[idx] = ledfx_hsv_to_rgb((ledfx_hsv_t){hue, 255U, 255U});
             }
             break;
         }
 
         case LEDFX_EFFECT_FADE: {
-            uint8_t amount = triangle8(elapsed_ms, period);
+            uint8_t amount = prv_triangle8(elapsed_ms, period);
 
             ledfx_rgb_t color = ledfx_color_blend(config->primary, config->secondary, amount);
 
-            for (size_t i = 0; i < count; ++i) {
-                pixels[i] = color;
+            for (size_t idx = 0; idx < count; ++idx) {
+                pixels[idx] = color;
             }
             break;
         }
@@ -120,12 +120,12 @@ bool ledfx_render(const ledfx_config_t* config, ledfx_rgb_t* pixels, size_t coun
         case LEDFX_EFFECT_FLICKER: {
             uint32_t step = (uint32_t)(elapsed_ms / period);
 
-            for (size_t i = 0; i < count; ++i) {
-                uint32_t random = hash32(config->seed ^ (step * 0x9E3779B9U) ^ ((uint32_t)i * 0x85EBCA6BU));
+            for (size_t idx = 0; idx < count; ++idx) {
+                uint32_t random = prv_hash32(config->seed ^ (step * 0x9E3779B9U) ^ ((uint32_t)idx * 0x85EBCA6BU));
 
                 uint8_t level = (uint8_t)(155U + ((random >> 24U) * 100U) / 255U);
 
-                pixels[i] = ledfx_color_scale(config->primary, level);
+                pixels[idx] = ledfx_color_scale(config->primary, level);
             }
             break;
         }
@@ -133,14 +133,14 @@ bool ledfx_render(const ledfx_config_t* config, ledfx_rgb_t* pixels, size_t coun
         case LEDFX_EFFECT_COMET: {
             uint32_t head = (uint32_t)((elapsed_ms / period) % ((uint32_t)count + 4U));
 
-            for (size_t i = 0; i < count; ++i) {
+            for (size_t idx = 0; idx < count; ++idx) {
                 uint8_t level = 0U;
 
-                if (head >= i && head - i < 4U) {
-                    level = (uint8_t)(255U - (head - i) * 65U);
+                if (head >= idx && head - idx < 4U) {
+                    level = (uint8_t)(255U - (head - idx) * 65U);
                 }
 
-                pixels[i] = ledfx_color_scale(config->primary, level);
+                pixels[idx] = ledfx_color_scale(config->primary, level);
             }
             break;
         }

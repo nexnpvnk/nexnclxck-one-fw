@@ -46,10 +46,10 @@ static const WshShellOption_t set_opts[] = {
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
-static bool parse_effect(const char* text, ledfx_effect_t* effect) {
-    for (unsigned i = 0U; i < LEDFX_EFFECT_COUNT; ++i) {
-        if (strcmp(text, ledfx_effect_name((ledfx_effect_t)i)) == 0) {
-            *effect = (ledfx_effect_t)i;
+static bool prv_parse_effect(const char* text, ledfx_effect_t* effect) {
+    for (unsigned effect_idx = 0U; effect_idx < LEDFX_EFFECT_COUNT; ++effect_idx) {
+        if (strcmp(text, ledfx_effect_name((ledfx_effect_t)effect_idx)) == 0) {
+            *effect = (ledfx_effect_t)effect_idx;
             return true;
         }
     }
@@ -96,7 +96,7 @@ static bool prv_parse_color(const char* text, ledfx_rgb_t* color) {
     return true;
 }
 
-static WSH_SHELL_RET_STATE_t print_status(void) {
+static WSH_SHELL_RET_STATE_t prv_print_status(void) {
     app_light_status_t status;
     if (!app_light_get_status(&status)) {
         WSH_SHELL_PRINT_ERR("Lighting unavailable\n");
@@ -131,7 +131,7 @@ static WSH_SHELL_RET_STATE_t print_status(void) {
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t read_handler(
+static WSH_SHELL_RET_STATE_t prv_read_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -142,7 +142,7 @@ static WSH_SHELL_RET_STATE_t read_handler(
     if (result != APP_CLI_ARGS_READY) {
         return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    return print_status();
+    return prv_print_status();
 }
 
 /**
@@ -153,7 +153,7 @@ static WSH_SHELL_RET_STATE_t read_handler(
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t reset_handler(
+static WSH_SHELL_RET_STATE_t prv_reset_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -169,7 +169,7 @@ static WSH_SHELL_RET_STATE_t reset_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     WSH_SHELL_PRINT_INFO("Startup lighting parameters restored\n");
-    return print_status();
+    return prv_print_status();
 }
 
 /**
@@ -180,7 +180,7 @@ static WSH_SHELL_RET_STATE_t reset_handler(
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t set_handler(
+static WSH_SHELL_RET_STATE_t prv_set_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -208,7 +208,7 @@ static WSH_SHELL_RET_STATE_t set_handler(
         WSH_SHELL_PRINT_ERR("Lighting unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    if (values[OPT_EFFECT] != NULL && !parse_effect(values[OPT_EFFECT], &desired.effect)) {
+    if (values[OPT_EFFECT] != NULL && !prv_parse_effect(values[OPT_EFFECT], &desired.effect)) {
         WSH_SHELL_PRINT_WARN("Invalid effect: use static, breath, rainbow, fade, flicker or comet\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
@@ -243,7 +243,7 @@ static WSH_SHELL_RET_STATE_t set_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     WSH_SHELL_PRINT_INFO("Lighting parameters accepted\n");
-    return print_status();
+    return prv_print_status();
 }
 
 static const WshShellCmd_t set_cmd = {
@@ -253,7 +253,7 @@ static const WshShellCmd_t set_cmd = {
              "[--speed <0..255>] [--brightness <0..255>]",
     .Options = set_opts,
     .OptNum = WSH_SHELL_ARR_LEN(set_opts),
-    .Handler = set_handler,
+    .Handler = prv_set_handler,
 };
 
 static const WshShellCmd_t reset_cmd = {
@@ -262,7 +262,7 @@ static const WshShellCmd_t reset_cmd = {
     .Descr = "Restore startup lighting parameters and restart the effect",
     .Options = reset_opts,
     .OptNum = WSH_SHELL_ARR_LEN(reset_opts),
-    .Handler = reset_handler,
+    .Handler = prv_reset_handler,
 };
 
 static const WshShellCmd_t* const subcommands[] = {&set_cmd, &reset_cmd};
@@ -273,7 +273,7 @@ const WshShellCmd_t app_cli_light_cmd = {
     .Descr = "WS2812 lighting parameters",
     .Options = read_opts,
     .OptNum = WSH_SHELL_ARR_LEN(read_opts),
-    .Handler = read_handler,
+    .Handler = prv_read_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),
 };

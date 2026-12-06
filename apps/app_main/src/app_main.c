@@ -21,14 +21,14 @@
 
 #define TAG "main"
 
-static void logger_prefix(ulog_event* event, char* buffer, size_t size) {
+static void prv_logger_prefix(ulog_event* event, char* buffer, size_t size) {
     static uint32_t message_id;
     (void)event;
 
     (void)snprintf(buffer, size, "+%lums | %03lu | ", (unsigned long)bsp_time_ms(), (unsigned long)message_id++);
 }
 
-static bool logger_init(void) {
+static bool prv_logger_init(void) {
     static const char* const topics[] = {
         "main",
         "input",
@@ -38,7 +38,7 @@ static bool logger_init(void) {
         return false;
     }
 
-    if (ulog_prefix_set_fn(logger_prefix) != ULOG_STATUS_OK) {
+    if (ulog_prefix_set_fn(prv_logger_prefix) != ULOG_STATUS_OK) {
         return false;
     }
 
@@ -46,8 +46,8 @@ static bool logger_init(void) {
         return false;
     }
 
-    for (size_t i = 0; i < sizeof(topics) / sizeof(topics[0]); ++i) {
-        if (ulog_topic_add(topics[i], ULOG_OUTPUT_ALL, ULOG_SYSLOG_DEBUG) == ULOG_TOPIC_ID_INVALID) {
+    for (size_t idx = 0; idx < sizeof(topics) / sizeof(topics[0]); ++idx) {
+        if (ulog_topic_add(topics[idx], ULOG_OUTPUT_ALL, ULOG_SYSLOG_DEBUG) == ULOG_TOPIC_ID_INVALID) {
             return false;
         }
     }
@@ -61,7 +61,7 @@ void app_main(void) {
         while (1) {}
     }
 
-    if (!logger_init()) {
+    if (!prv_logger_init()) {
         printf("Warning: microlog initialization failed\n");
     }
 

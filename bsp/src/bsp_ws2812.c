@@ -48,7 +48,7 @@ static uint8_t next_led;
 static uint8_t completed_halves;
 static uint8_t required_halves;
 
-static uint32_t* encode_byte(uint32_t* output, uint8_t value) {
+static uint32_t* prv_encode_byte(uint32_t* output, uint8_t value) {
     for (uint8_t bit = 0U; bit < 8U; ++bit) {
         bool one = (value & (0x80U >> bit)) != 0U;
 
@@ -60,26 +60,26 @@ static uint32_t* encode_byte(uint32_t* output, uint8_t value) {
     return output;
 }
 
-static void fill_half(uint32_t* output) {
-    for (uint8_t i = 0U; i < WS2812_LEDS_PER_HALF; ++i) {
+static void prv_fill_half(uint32_t* output) {
+    for (uint8_t led_idx = 0U; led_idx < WS2812_LEDS_PER_HALF; ++led_idx) {
         if (next_led < frame_count) {
             const bsp_ws2812_rgb_t* color = &frame[next_led++];
 
             /* WS2812 transmits GRB, most significant bit first. */
-            output = encode_byte(output, color->g);
-            output = encode_byte(output, color->r);
-            output = encode_byte(output, color->b);
+            output = prv_encode_byte(output, color->g);
+            output = prv_encode_byte(output, color->r);
+            output = prv_encode_byte(output, color->b);
         } else {
             /* Inactive DMA data must never raise PD2.
              * This also protects the circular wrap at frame end. */
-            for (uint32_t j = 0U; j < WS2812_WORDS_PER_LED; ++j) {
+            for (uint32_t word_idx = 0U; word_idx < WS2812_WORDS_PER_LED; ++word_idx) {
                 *output++ = GPIO_BSRR_BR_2;
             }
         }
     }
 }
 
-static void stop_transfer(bool failed) {
+static void prv_stop_transfer(bool failed) {
     TIM2->DIER &= ~TIM_DIER_CC3DE;
     TIM2->CR1 &= ~TIM_CR1_CEN;
     TIM2->CCER &= ~TIM_CCER_CC3E;
@@ -101,7 +101,7 @@ static void stop_transfer(bool failed) {
     busy = false;
 }
 
-static bool dma_phase_valid(bool first_half) {
+static bool prv_dma_phase_valid(bool first_half) {
     uint32_t remaining = DMA1_Channel1->CNDTR;
 
     if (first_half) {
@@ -113,25 +113,25 @@ static bool dma_phase_valid(bool first_half) {
     return remaining > WS2812_HALF_WORDS;
 }
 
-static void half_completed(uint32_t* completed_half, bool first_half) {
-    if (!dma_phase_valid(first_half)) {
-        stop_transfer(true);
+static void prv_half_completed(uint32_t* completed_half, bool first_half) {
+    if (!prv_dma_phase_valid(first_half)) {
+        prv_stop_transfer(true);
         return;
     }
 
     ++completed_halves;
 
     if (completed_halves >= required_halves) {
-        stop_transfer(false);
+        prv_stop_transfer(false);
         return;
     }
 
     /* Refill the half not currently being consumed. */
-    fill_half(completed_half);
+    prv_fill_half(completed_half);
 
     /* Check that DMA did not catch up during refill. */
-    if (!dma_phase_valid(first_half)) {
-        stop_transfer(true);
+    if (!prv_dma_phase_valid(first_half)) {
+        prv_stop_transfer(true);
     }
 }
 
@@ -142,15 +142,15 @@ void bsp_ws2812_dma_irq(void) {
         return;
     }
     if ((flags & DMA_ISR_TEIF1) != 0U) {
-        stop_transfer(true);
+        prv_stop_transfer(true);
     } else if ((flags & (DMA_ISR_HTIF1 | DMA_ISR_TCIF1)) == (DMA_ISR_HTIF1 | DMA_ISR_TCIF1)) {
-        stop_transfer(true);
+        prv_stop_transfer(true);
     } else if ((flags & DMA_ISR_HTIF1) != 0U) {
         DMA1->IFCR = DMA_IFCR_CHTIF1;
-        half_completed(&dma_buffer[0], true);
+        prv_half_completed(&dma_buffer[0], true);
     } else if ((flags & DMA_ISR_TCIF1) != 0U) {
         DMA1->IFCR = DMA_IFCR_CTCIF1;
-        half_completed(&dma_buffer[WS2812_HALF_WORDS], false);
+        prv_half_completed(&dma_buffer[WS2812_HALF_WORDS], false);
     }
 }
 
@@ -198,7 +198,7 @@ bool bsp_ws2812_is_busy(void) {
         NVIC_DisableIRQ(DMA1_Channel1_IRQn);
 
         if (busy && (uint32_t)(bsp_time_ms() - started_ms) >= WS2812_TIMEOUT_MS) {
-            stop_transfer(true);
+            prv_stop_transfer(true);
         }
 
         if (irq_enabled != 0U) {
@@ -227,7 +227,7 @@ bool bsp_ws2812_show(const bsp_ws2812_rgb_t* colors, size_t count) {
     }
 
     if ((DMA1_Channel1->CCR & DMA_CCR_EN) != 0U || (TIM2->CR1 & TIM_CR1_CEN) != 0U) {
-        stop_transfer(true);
+        prv_stop_transfer(true);
         return false;
     }
 
@@ -239,8 +239,8 @@ bool bsp_ws2812_show(const bsp_ws2812_rgb_t* colors, size_t count) {
     required_halves = (uint8_t)((count + WS2812_LEDS_PER_HALF - 1U) / WS2812_LEDS_PER_HALF);
 
     /* Prime both DMA halves before starting the timer. */
-    fill_half(&dma_buffer[0]);
-    fill_half(&dma_buffer[WS2812_HALF_WORDS]);
+    prv_fill_half(&dma_buffer[0]);
+    prv_fill_half(&dma_buffer[WS2812_HALF_WORDS]);
 
     busy = true;
     started_ms = bsp_time_ms();

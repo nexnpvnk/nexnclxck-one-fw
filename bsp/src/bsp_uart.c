@@ -28,26 +28,26 @@ static uint16_t rx_dma_pos;
 static volatile bool rx_restart_pending;
 static bool initialized;
 
-static uint32_t lock(void) {
+static uint32_t prv_lock(void) {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
     __DMB();
     return primask;
 }
 
-static void unlock(uint32_t primask) {
+static void prv_unlock(uint32_t primask) {
     __DMB();
     __set_PRIMASK(primask);
 }
 
-static void disable_dma(DMA_Channel_TypeDef* channel) {
+static void prv_disable_dma(DMA_Channel_TypeDef* channel) {
     channel->CCR &= ~DMA_CCR_EN;
     (void)channel->CCR;
     __DSB();
 }
 
 /* Called with IRQs masked or from UART/DMA IRQs of equal preemption priority. */
-static void tx_start(void) {
+static void prv_tx_start(void) {
     if (tx_dma_active || tx_retry_pending) {
         return;
     }
@@ -55,7 +55,7 @@ static void tx_start(void) {
     if (len == 0U || (USART1->CR1 & (USART_CR1_UE | USART_CR1_TE)) != (USART_CR1_UE | USART_CR1_TE)) {
         return;
     }
-    disable_dma(DMA1_Channel4);
+    prv_disable_dma(DMA1_Channel4);
     DMA1->IFCR = TX_DMA_FLAGS;
     USART1->ICR = USART_ICR_TCCF;
     DMA1_Channel4->CPAR = (uint32_t)&USART1->TDR;
@@ -70,34 +70,34 @@ static void tx_start(void) {
     USART1->CR3 |= USART_CR3_DMAT;
 }
 
-static void tx_finish(void) {
+static void prv_tx_finish(void) {
     USART1->CR1 &= ~USART_CR1_TCIE;
     USART1->ICR = USART_ICR_TCCF;
     lwrb_skip(&tx_rb, tx_dma_len);
     tx_dma_len = 0U;
     tx_wait_tc = false;
     tx_dma_active = false;
-    tx_start();
+    prv_tx_start();
 }
 
-static void rx_write(const uint8_t* data, uint16_t len) {
+static void prv_rx_write(const uint8_t* data, uint16_t len) {
     lwrb_sz_t written;
     if (len != 0U) {
         (void)lwrb_write_ex(&rx_rb, data, len, &written, LWRB_FLAG_WRITE_ALL);
     }
 }
 
-static void rx_stop(void) {
+static void prv_rx_stop(void) {
     /* Mask error/IDLE sources until the foreground restarts reception. */
     USART1->CR3 &= ~(USART_CR3_DMAR | USART_CR3_EIE);
     USART1->CR1 &= ~USART_CR1_IDLEIE;
-    disable_dma(DMA1_Channel5);
+    prv_disable_dma(DMA1_Channel5);
     DMA1->IFCR = RX_DMA_FLAGS;
     rx_restart_pending = true;
 }
 
-static void rx_start(void) {
-    disable_dma(DMA1_Channel5);
+static void prv_rx_start(void) {
+    prv_disable_dma(DMA1_Channel5);
     DMA1->IFCR = RX_DMA_FLAGS;
     USART1->ICR = USART_ICR_IDLECF | USART_ICR_ORECF | USART_ICR_NCF | USART_ICR_FECF | USART_ICR_PECF;
     USART1->RQR = USART_RQR_RXFRQ;
@@ -115,7 +115,7 @@ static void rx_start(void) {
 
 /* Shared cursor/flag accounting prevents IDLE and DMA IRQs committing a wrap twice.
  * Service latency must stay below one DMA-buffer lap. */
-static void rx_service(void) {
+static void prv_rx_service(void) {
     if (rx_restart_pending) {
         return;
     }
@@ -126,7 +126,7 @@ static void rx_service(void) {
         remaining = DMA1_Channel5->CNDTR;
     }
     if ((flags & DMA_ISR_TEIF5) != 0U || (USART1->ISR & UART_RX_ERRORS) != 0U) {
-        rx_stop();
+        prv_rx_stop();
         USART1->ICR = USART_ICR_ORECF | USART_ICR_NCF | USART_ICR_FECF | USART_ICR_PECF;
         return;
     }
@@ -141,10 +141,10 @@ static void rx_service(void) {
     DMA1->IFCR = flags & (DMA_ISR_HTIF5 | DMA_ISR_TCIF5);
     __DMB();
     if ((flags & DMA_ISR_TCIF5) != 0U || pos < rx_dma_pos) {
-        rx_write(&rx_dma_buffer[rx_dma_pos], BSP_UART_RX_DMA_BUFFER_SIZE - rx_dma_pos);
-        rx_write(rx_dma_buffer, pos);
+        prv_rx_write(&rx_dma_buffer[rx_dma_pos], BSP_UART_RX_DMA_BUFFER_SIZE - rx_dma_pos);
+        prv_rx_write(rx_dma_buffer, pos);
     } else if (pos > rx_dma_pos) {
-        rx_write(&rx_dma_buffer[rx_dma_pos], pos - rx_dma_pos);
+        prv_rx_write(&rx_dma_buffer[rx_dma_pos], pos - rx_dma_pos);
     }
     rx_dma_pos = pos;
 }
@@ -158,14 +158,14 @@ bool bsp_uart_init(void) {
     }
     lwrb_init(&tx_rb, tx_buffer, sizeof(tx_buffer));
     lwrb_init(&rx_rb, rx_buffer, sizeof(rx_buffer));
-    uint32_t primask = lock();
+    uint32_t primask = prv_lock();
     tx_dma_len = 0U;
     tx_dma_active = false;
     tx_wait_tc = false;
     tx_retry_pending = false;
     initialized = true;
-    rx_start();
-    unlock(primask);
+    prv_rx_start();
+    prv_unlock(primask);
     return true;
 }
 
@@ -173,15 +173,15 @@ void bsp_uart_process(void) {
     if (!initialized) {
         return;
     }
-    uint32_t primask = lock();
+    uint32_t primask = prv_lock();
     if (rx_restart_pending) {
-        rx_start();
+        prv_rx_start();
     }
     if (!tx_dma_active) {
         tx_retry_pending = false;
     }
-    tx_start();
-    unlock(primask);
+    prv_tx_start();
+    prv_unlock(primask);
 }
 
 int bsp_uart_read(void* data, size_t len) {
@@ -225,10 +225,10 @@ int bsp_uart_write(const void* data, size_t len) {
 
         /* Bound a stalled transfer, not the total duration of a long message. */
         if ((uint32_t)(bsp_time_ms() - last_progress) >= BSP_UART_TX_TIMEOUT_MS) {
-            uint32_t primask = lock();
+            uint32_t primask = prv_lock();
             USART1->CR3 &= ~USART_CR3_DMAT;
             USART1->CR1 &= ~USART_CR1_TCIE;
-            disable_dma(DMA1_Channel4);
+            prv_disable_dma(DMA1_Channel4);
             DMA1->IFCR = TX_DMA_FLAGS;
             USART1->ICR = USART_ICR_TCCF;
             lwrb_reset(&tx_rb);
@@ -236,7 +236,7 @@ int bsp_uart_write(const void* data, size_t len) {
             tx_dma_active = false;
             tx_wait_tc = false;
             tx_retry_pending = false;
-            unlock(primask);
+            prv_unlock(primask);
             return -1; /* An already transmitted prefix cannot be rolled back. */
         }
     }
@@ -249,7 +249,7 @@ void bsp_uart_dma_irq(void) {
     uint32_t flags = DMA1->ISR;
     if ((flags & (DMA_ISR_TCIF4 | DMA_ISR_TEIF4)) != 0U) {
         USART1->CR3 &= ~USART_CR3_DMAT;
-        disable_dma(DMA1_Channel4);
+        prv_disable_dma(DMA1_Channel4);
         uint32_t remaining = DMA1_Channel4->CNDTR;
         DMA1->IFCR = TX_DMA_FLAGS;
         if (tx_dma_active && !tx_wait_tc) {
@@ -261,14 +261,14 @@ void bsp_uart_dma_irq(void) {
             /* DMA TC only means TDR was filled; wait for the last stop bit. */
             tx_wait_tc = true;
             if (tx_dma_len == 0U || (USART1->ISR & USART_ISR_TC) != 0U) {
-                tx_finish();
+                prv_tx_finish();
             } else {
                 USART1->CR1 |= USART_CR1_TCIE;
             }
         }
     }
     if ((flags & RX_DMA_FLAGS) != 0U) {
-        rx_service();
+        prv_rx_service();
     }
 }
 
@@ -278,10 +278,10 @@ void bsp_uart_irq(void) {
     }
     if ((USART1->ISR & (USART_ISR_IDLE | UART_RX_ERRORS)) != 0U) {
         USART1->ICR = USART_ICR_IDLECF;
-        rx_service();
+        prv_rx_service();
     }
     if (tx_wait_tc && (USART1->ISR & USART_ISR_TC) != 0U) {
-        tx_finish();
+        prv_tx_finish();
     }
 }
 

@@ -57,31 +57,31 @@ static uint8_t slot_index;
 /* The next compare either starts a pulse or advances past an on/dark slot. */
 static bool waiting_for_on;
 
-static void scan_anodes_off(void) {
+static void prv_scan_anodes_off(void) {
     GPIOA->BSRR = BSP_NIXIE_ANODE_A_MASK << 16U;
     GPIOB->BSRR = BSP_NIXIE_ANODE_B_MASK << 16U;
     GPIOC->BSRR = BSP_NIXIE_ANODE_C_MASK << 16U;
     __DSB();
 }
 
-static void scan_cathodes_off(void) {
+static void prv_scan_cathodes_off(void) {
     GPIOB->BSRR = BSP_NIXIE_CATHODE_B_MASK << 16U;
     GPIOC->BSRR = BSP_NIXIE_CATHODE_C_MASK << 16U;
     __DSB();
 }
 
 /* Called with IRQs masked: common HV disable and latched fault stop. */
-static void all_outputs_off(void) {
-    scan_anodes_off();
-    scan_cathodes_off();
+static void prv_all_outputs_off(void) {
+    prv_scan_anodes_off();
+    prv_scan_cathodes_off();
 }
 
 /* One RTC phase per complete frame; no foreground blink timer or EXTI needed. */
-static void sample_rtc_phase(void) {
+static void prv_sample_rtc_phase(void) {
     rtc_phase_on = (BSP_RTC_LED_PORT->IDR & BSP_RTC_LED_PIN) == 0U;
 }
 
-static void timer_stop(void) {
+static void prv_timer_stop(void) {
     TIM1->DIER = 0U;
     TIM1->CR1 &= ~TIM_CR1_CEN;
     TIM1->SR = 0U;
@@ -91,7 +91,7 @@ static void timer_stop(void) {
 /* IRQs are masked by the caller. Free-running TIM1, modulo 16 bits; every
  * nonzero phase fits 65535 us. Deadlines follow the actual GPIO transition,
  * never an old slot boundary. A late start cannot truncate the on pulse. */
-static void arm_phase(uint16_t duration_us) {
+static void prv_arm_phase(uint16_t duration_us) {
     uint16_t start = (uint16_t)TIM1->CNT;
     TIM1->CCR1 = (uint16_t)(start + duration_us);
     TIM1->SR = ~TIM_SR_CC1IF;
@@ -103,7 +103,7 @@ static void arm_phase(uint16_t duration_us) {
     }
 }
 
-static void illuminate_slot(void) {
+static void prv_illuminate_slot(void) {
     const hw_slot_t* slot = &plans[active].slots[slot_index];
     GPIOB->BSRR = slot->cathode_b;
     GPIOC->BSRR = slot->cathode_c;
@@ -111,38 +111,38 @@ static void illuminate_slot(void) {
     slot->anode_port->BSRR = slot->anode_pin;
     __DSB();
     waiting_for_on = false;
-    arm_phase(slot->on_us);
+    prv_arm_phase(slot->on_us);
 }
 
 /* All unused PWM time precedes the pulse, so off_us is at least the configured
  * TLP127 blanking time. Dark slots still reserve their complete duration. */
-static void begin_slot(void) {
+static void prv_begin_slot(void) {
     const hw_plan_t* plan = &plans[active];
     const hw_slot_t* slot = &plan->slots[slot_index];
     if (slot->on_us == 0U || ((plan->rtc_slots & (1U << slot_index)) != 0U && !rtc_phase_on)) {
         waiting_for_on = false;
-        arm_phase(plan->slot_us);
+        prv_arm_phase(plan->slot_us);
     } else {
         uint16_t off_us = plan->slot_us - slot->on_us;
         if (off_us == 0U) {
-            illuminate_slot();
+            prv_illuminate_slot();
         } else {
             waiting_for_on = true;
-            arm_phase(off_us);
+            prv_arm_phase(off_us);
         }
     }
 }
 
-static void timer_start(void) {
-    timer_stop();
-    all_outputs_off();
+static void prv_timer_start(void) {
+    prv_timer_stop();
+    prv_all_outputs_off();
     slot_index = 0U;
-    sample_rtc_phase();
+    prv_sample_rtc_phase();
     running = true;
     TIM1->CNT = 0U;
     TIM1->SR = 0U;
     TIM1->CR1 |= TIM_CR1_CEN;
-    begin_slot();
+    prv_begin_slot();
 }
 
 void bsp_nixie_hw_init(void) {
@@ -194,8 +194,8 @@ nixie_status_t bsp_nixie_present(const nixie_plan_t* plan, uint16_t rtc_anodes) 
         return result;
     }
     uint16_t anode_mask = 0U;
-    for (uint8_t s = 0U; s < plan->slot_count; ++s) {
-        anode_mask |= (uint16_t)(1U << plan->slots[s].anode);
+    for (uint8_t slot_idx = 0U; slot_idx < plan->slot_count; ++slot_idx) {
+        anode_mask |= (uint16_t)(1U << plan->slots[slot_idx].anode);
     }
     if ((rtc_anodes & ~anode_mask) != 0U) {
         return NIXIE_INVALID_WIRING;
@@ -212,29 +212,29 @@ nixie_status_t bsp_nixie_present(const nixie_plan_t* plan, uint16_t rtc_anodes) 
     target->slot_us = plan->slot_us;
     target->slot_count = plan->slot_count;
     target->rtc_slots = 0U;
-    for (uint8_t s = 0U; s < plan->slot_count; ++s) {
-        const nixie_slot_t* source = &plan->slots[s];
+    for (uint8_t slot_idx = 0U; slot_idx < plan->slot_count; ++slot_idx) {
+        const nixie_slot_t* source = &plan->slots[slot_idx];
         if (source->on_us != 0U && (rtc_anodes & (1U << source->anode)) != 0U) {
-            target->rtc_slots |= (uint8_t)(1U << s);
+            target->rtc_slots |= (uint8_t)(1U << slot_idx);
         }
-        target->slots[s] = (hw_slot_t){
+        target->slots[slot_idx] = (hw_slot_t){
             .anode_port = anodes[source->anode].port,
             .anode_pin = (uint16_t)anodes[source->anode].pin,
             .on_us = source->on_us,
         };
-        uint32_t b = 0U;
-        uint32_t c = 0U;
+        uint32_t gpio_b_set = 0U;
+        uint32_t gpio_c_set = 0U;
         for (uint8_t channel = 0U; channel < caps.cathode_count; ++channel) {
             if ((source->cathodes & (1U << channel)) != 0U) {
                 if (cathodes[channel].port == GPIOB) {
-                    b |= cathodes[channel].pin;
+                    gpio_b_set |= cathodes[channel].pin;
                 } else {
-                    c |= cathodes[channel].pin;
+                    gpio_c_set |= cathodes[channel].pin;
                 }
             }
         }
-        target->slots[s].cathode_b = b | ((BSP_NIXIE_CATHODE_B_MASK & ~b) << 16U);
-        target->slots[s].cathode_c = c | ((BSP_NIXIE_CATHODE_C_MASK & ~c) << 16U);
+        target->slots[slot_idx].cathode_b = gpio_b_set | ((BSP_NIXIE_CATHODE_B_MASK & ~gpio_b_set) << 16U);
+        target->slots[slot_idx].cathode_c = gpio_c_set | ((BSP_NIXIE_CATHODE_C_MASK & ~gpio_c_set) << 16U);
     }
     key = __get_PRIMASK();
     __disable_irq();
@@ -258,8 +258,8 @@ bool bsp_nixie_set_enabled(bool enabled) {
     __disable_irq();
     if (!enabled) {
         if (prepared) {
-            timer_stop();
-            all_outputs_off();
+            prv_timer_stop();
+            prv_all_outputs_off();
         }
         running = false;
         if (pending) {
@@ -272,7 +272,7 @@ bool bsp_nixie_set_enabled(bool enabled) {
         return false;
     } else {
         if (!running) {
-            timer_start();
+            prv_timer_start();
         }
     }
     __set_PRIMASK(key);
@@ -286,11 +286,11 @@ void bsp_nixie_shutdown(void) {
     running = false;
     pending = false;
     if ((RCC->APB2ENR & RCC_APB2ENR_TIM1EN) != 0U) {
-        timer_stop();
+        prv_timer_stop();
     }
     RCC->AHBENR |= RCC_AHBENR_GPIOAEN | RCC_AHBENR_GPIOBEN | RCC_AHBENR_GPIOCEN;
     (void)RCC->AHBENR;
-    all_outputs_off();
+    prv_all_outputs_off();
     __set_PRIMASK(key);
 }
 
@@ -318,15 +318,15 @@ void bsp_nixie_timer_irq(void) {
     TIM1->DIER = 0U;
     TIM1->SR = ~TIM_SR_CC1IF;
     if (!running || shutdown_latched) {
-        scan_anodes_off();
+        prv_scan_anodes_off();
         __set_PRIMASK(key);
         return;
     }
     if (waiting_for_on) {
-        illuminate_slot();
+        prv_illuminate_slot();
     } else {
         /* End the pulse before frame bookkeeping. */
-        scan_anodes_off();
+        prv_scan_anodes_off();
         ++slot_index;
         if (slot_index == plans[active].slot_count) {
             slot_index = 0U;
@@ -335,9 +335,9 @@ void bsp_nixie_timer_irq(void) {
                 __DMB();
                 pending = false;
             }
-            sample_rtc_phase();
+            prv_sample_rtc_phase();
         }
-        begin_slot();
+        prv_begin_slot();
     }
     __set_PRIMASK(key);
 }

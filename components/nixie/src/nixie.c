@@ -2,14 +2,14 @@
 
 #include <stddef.h>
 
-static nixie_status_t report(nixie_issue_t* issue, nixie_status_t status, uint8_t element) {
+static nixie_status_t prv_report(nixie_issue_t* issue, nixie_status_t status, uint8_t element) {
     if (issue != NULL) {
         *issue = (nixie_issue_t){status, element};
     }
     return status;
 }
 
-static bool valid_caps(const nixie_caps_t* caps) {
+static bool prv_valid_caps(const nixie_caps_t* caps) {
     return caps != NULL &&
            caps->anode_count > 0U &&
            caps->anode_count <= NIXIE_MAX_ANODES &&
@@ -19,18 +19,18 @@ static bool valid_caps(const nixie_caps_t* caps) {
 }
 
 nixie_status_t nixie_validate_board(const nixie_board_t* board, const nixie_caps_t* caps, nixie_issue_t* issue) {
-    if (!valid_caps(caps) ||
+    if (!prv_valid_caps(caps) ||
         board == NULL ||
         board->elements == NULL ||
         board->element_count == 0U ||
         board->element_count > NIXIE_MAX_ELEMENTS) {
-        return report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
+        return prv_report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
     }
     uint16_t anodes = 0U;
     uint16_t fixed_anodes = 0U;
     uint16_t anode_cathodes[NIXIE_MAX_ANODES] = {0U};
-    for (uint8_t e = 0U; e < board->element_count; ++e) {
-        const nixie_element_t* element = &board->elements[e];
+    for (uint8_t element_idx = 0U; element_idx < board->element_count; ++element_idx) {
+        const nixie_element_t* element = &board->elements[element_idx];
         const nixie_tube_t* tube = element->tube;
         if (tube == NULL ||
             tube->cathode_count == 0U ||
@@ -38,21 +38,21 @@ nixie_status_t nixie_validate_board(const nixie_board_t* board, const nixie_caps
             tube->symbols == NULL ||
             tube->symbol_count == 0U ||
             tube->symbol_count > 32U) {
-            return report(issue, NIXIE_INVALID_TUBE, e);
+            return prv_report(issue, NIXIE_INVALID_TUBE, element_idx);
         }
         if (element->anode_channel >= caps->anode_count || element->cathode_channels == NULL) {
-            return report(issue, NIXIE_INVALID_WIRING, e);
+            return prv_report(issue, NIXIE_INVALID_WIRING, element_idx);
         }
         uint16_t channels = 0U;
         bool fixed_return = false;
-        for (uint8_t c = 0U; c < tube->cathode_count; ++c) {
-            uint8_t channel = element->cathode_channels[c];
+        for (uint8_t cathode_idx = 0U; cathode_idx < tube->cathode_count; ++cathode_idx) {
+            uint8_t channel = element->cathode_channels[cathode_idx];
             if (channel == NIXIE_CHANNEL_FIXED && tube->cathode_count == 1U) {
                 fixed_return = true;
                 continue;
             }
             if (channel >= caps->cathode_count || (channels & (1U << channel)) != 0U) {
-                return report(issue, NIXIE_INVALID_WIRING, e);
+                return prv_report(issue, NIXIE_INVALID_WIRING, element_idx);
             }
             channels |= (uint16_t)(1U << channel);
         }
@@ -62,30 +62,30 @@ nixie_status_t nixie_validate_board(const nixie_board_t* board, const nixie_caps
         if ((fixed_anodes & anode) != 0U ||
             (fixed_return && (anodes & anode) != 0U) ||
             (anode_cathodes[element->anode_channel] & channels) != 0U) {
-            return report(issue, NIXIE_INVALID_WIRING, e);
+            return prv_report(issue, NIXIE_INVALID_WIRING, element_idx);
         }
         anodes |= anode;
         anode_cathodes[element->anode_channel] |= channels;
         if (fixed_return) {
             fixed_anodes |= anode;
         }
-        for (uint8_t s = 0U; s < tube->symbol_count; ++s) {
-            const nixie_symbol_t* symbol = &tube->symbols[s];
+        for (uint8_t symbol_idx = 0U; symbol_idx < tube->symbol_count; ++symbol_idx) {
+            const nixie_symbol_t* symbol = &tube->symbols[symbol_idx];
             if (symbol->id == NIXIE_SYMBOL_BLANK || symbol->cathode >= tube->cathode_count) {
-                return report(issue, NIXIE_INVALID_TUBE, e);
+                return prv_report(issue, NIXIE_INVALID_TUBE, element_idx);
             }
-            for (uint8_t other = 0U; other < s; ++other) {
+            for (uint8_t other = 0U; other < symbol_idx; ++other) {
                 if (tube->symbols[other].id == symbol->id) {
-                    return report(issue, NIXIE_INVALID_TUBE, e);
+                    return prv_report(issue, NIXIE_INVALID_TUBE, element_idx);
                 }
             }
         }
     }
-    return report(issue, NIXIE_OK, UINT8_MAX);
+    return prv_report(issue, NIXIE_OK, UINT8_MAX);
 }
 
 nixie_status_t nixie_validate_plan(const nixie_plan_t* plan, const nixie_caps_t* caps) {
-    if (!valid_caps(caps) || plan == NULL || plan->slot_count == 0U || plan->slot_count > caps->anode_count) {
+    if (!prv_valid_caps(caps) || plan == NULL || plan->slot_count == 0U || plan->slot_count > caps->anode_count) {
         return NIXIE_INVALID_ARGUMENT;
     }
     if (plan->timing.refresh_rate_hz == 0U ||
@@ -95,8 +95,8 @@ nixie_status_t nixie_validate_plan(const nixie_plan_t* plan, const nixie_caps_t*
     }
     uint32_t max_on = plan->slot_us - plan->timing.blanking_time_us;
     uint16_t anodes = 0U;
-    for (uint8_t s = 0U; s < plan->slot_count; ++s) {
-        const nixie_slot_t* slot = &plan->slots[s];
+    for (uint8_t slot_idx = 0U; slot_idx < plan->slot_count; ++slot_idx) {
+        const nixie_slot_t* slot = &plan->slots[slot_idx];
         if (slot->anode >= caps->anode_count ||
             (anodes & (1U << slot->anode)) != 0U ||
             ((uint32_t)slot->cathodes >> caps->cathode_count) != 0U) {
@@ -119,14 +119,14 @@ nixie_status_t nixie_compile(
     nixie_issue_t* issue
 ) {
     if (timing == NULL || frame == NULL || plan == NULL || frame->brightness_pm > NIXIE_BRIGHTNESS_MAX) {
-        return report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
+        return prv_report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
     }
     nixie_status_t result = nixie_validate_board(board, caps, issue);
     if (result != NIXIE_OK) {
         return result;
     }
     if (((uint32_t)frame->dot_elements >> board->element_count) != 0U) {
-        return report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
+        return prv_report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
     }
     plan->timing = *timing;
     plan->slot_count = 0U;
@@ -135,28 +135,28 @@ nixie_status_t nixie_compile(
     uint16_t lit_anodes = 0U;
     /* Reserve anodes and combine their selected cathodes in one board pass.
      * Dark elements still reserve the slot, preserving the scan period. */
-    for (uint8_t e = 0U; e < board->element_count; ++e) {
-        const nixie_element_t* element = &board->elements[e];
+    for (uint8_t element_idx = 0U; element_idx < board->element_count; ++element_idx) {
+        const nixie_element_t* element = &board->elements[element_idx];
         uint8_t anode = element->anode_channel;
         uint16_t bit = (uint16_t)(1U << anode);
         if ((anodes & bit) == 0U) {
             if (frame->anode_brightness_pm[anode] > NIXIE_BRIGHTNESS_MAX) {
-                return report(issue, NIXIE_INVALID_ARGUMENT, e);
+                return prv_report(issue, NIXIE_INVALID_ARGUMENT, element_idx);
             }
             anode_slots[anode] = plan->slot_count;
             plan->slots[plan->slot_count++] = (nixie_slot_t){.anode = anode};
             anodes |= bit;
         }
-        bool dot = (frame->dot_elements & (1U << e)) != 0U;
-        if (frame->symbols[e] == NIXIE_SYMBOL_BLANK && !dot) {
+        bool dot = (frame->dot_elements & (1U << element_idx)) != 0U;
+        if (frame->symbols[element_idx] == NIXIE_SYMBOL_BLANK && !dot) {
             continue;
         }
         const nixie_tube_t* tube = element->tube;
-        bool found_symbol = frame->symbols[e] == NIXIE_SYMBOL_BLANK;
+        bool found_symbol = frame->symbols[element_idx] == NIXIE_SYMBOL_BLANK;
         bool found_dot = !dot;
-        for (uint8_t s = 0U; s < tube->symbol_count; ++s) {
-            const nixie_symbol_t* symbol = &tube->symbols[s];
-            bool selected = symbol->id == frame->symbols[e];
+        for (uint8_t symbol_idx = 0U; symbol_idx < tube->symbol_count; ++symbol_idx) {
+            const nixie_symbol_t* symbol = &tube->symbols[symbol_idx];
+            bool selected = symbol->id == frame->symbols[element_idx];
             bool selected_dot = dot && symbol->id == NIXIE_SYMBOL_DOT;
             found_symbol |= selected;
             found_dot |= selected_dot;
@@ -168,22 +168,22 @@ nixie_status_t nixie_compile(
             }
         }
         if (!found_symbol || !found_dot) {
-            return report(issue, NIXIE_INVALID_SYMBOL, e);
+            return prv_report(issue, NIXIE_INVALID_SYMBOL, element_idx);
         }
         lit_anodes |= bit;
     }
     uint32_t rate = (uint32_t)timing->refresh_rate_hz * plan->slot_count;
     if (rate == 0U) {
-        return report(issue, NIXIE_INVALID_TIMING, UINT8_MAX);
+        return prv_report(issue, NIXIE_INVALID_TIMING, UINT8_MAX);
     }
     uint32_t slot_us = (1000000UL + rate / 2U) / rate;
     if (slot_us > caps->max_slot_us || slot_us <= timing->blanking_time_us) {
-        return report(issue, NIXIE_INVALID_TIMING, UINT8_MAX);
+        return prv_report(issue, NIXIE_INVALID_TIMING, UINT8_MAX);
     }
     plan->slot_us = (uint16_t)slot_us;
     uint32_t budget = slot_us - timing->blanking_time_us;
-    for (uint8_t s = 0U; s < plan->slot_count; ++s) {
-        nixie_slot_t* slot = &plan->slots[s];
+    for (uint8_t slot_idx = 0U; slot_idx < plan->slot_count; ++slot_idx) {
+        nixie_slot_t* slot = &plan->slots[slot_idx];
         if ((lit_anodes & (1U << slot->anode)) != 0U) {
             uint32_t brightness =
                 ((uint32_t)frame->brightness_pm * frame->anode_brightness_pm[slot->anode] + 500U) / 1000U;
@@ -192,7 +192,7 @@ nixie_status_t nixie_compile(
             slot->on_us = (uint16_t)((budget * brightness + 500U) / 1000U);
         }
     }
-    return report(issue, NIXIE_OK, UINT8_MAX);
+    return prv_report(issue, NIXIE_OK, UINT8_MAX);
 }
 
 const char* nixie_status_name(nixie_status_t status) {

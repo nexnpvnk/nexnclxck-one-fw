@@ -91,64 +91,64 @@ static uint32_t setting_activity_ms;
 static uint32_t setting_hold_started_ms;
 static uint32_t setting_last_step_ms;
 
-static nixie_status_t report(nixie_issue_t* issue, nixie_status_t status, uint8_t element) {
+static nixie_status_t prv_report(nixie_issue_t* issue, nixie_status_t status, uint8_t element) {
     if (issue != NULL) {
         *issue = (nixie_issue_t){status, element};
     }
     return status;
 }
 
-static uint16_t available_symbols(const nixie_tube_t* tube) {
+static uint16_t prv_available_symbols(const nixie_tube_t* tube) {
     uint16_t mask = 0U;
-    for (uint8_t s = 0U; s < tube->symbol_count; ++s) {
-        if (tube->symbols[s].id < 16U) {
-            mask |= (uint16_t)(1U << tube->symbols[s].id);
+    for (uint8_t symbol_idx = 0U; symbol_idx < tube->symbol_count; ++symbol_idx) {
+        if (tube->symbols[symbol_idx].id < 16U) {
+            mask |= (uint16_t)(1U << tube->symbols[symbol_idx].id);
         }
     }
     return mask;
 }
 
-static nixie_status_t validate_layout(
+static nixie_status_t prv_validate_layout(
     const nixie_board_t* board,
     const app_display_layout_t* layout,
     nixie_issue_t* issue
 ) {
     if (layout == NULL) {
-        return report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
+        return prv_report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
     }
     if ((layout->digit_count != 4U && layout->digit_count != 6U) ||
         (layout->digit_count == 4U && (layout->points[APP_DISPLAY_POINT_RIGHT_TOP] != NIXIE_CHANNEL_UNASSIGNED ||
                                        layout->points[APP_DISPLAY_POINT_RIGHT_BOTTOM] != NIXIE_CHANNEL_UNASSIGNED))) {
-        return report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
+        return prv_report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
     }
     uint16_t used = 0U;
     uint16_t separator_anodes = 0U;
     uint16_t digit_anodes = 0U;
-    for (uint8_t i = 0U; i < layout->digit_count + APP_DISPLAY_POINT_COUNT; ++i) {
-        bool digit = i < layout->digit_count;
-        uint8_t e = digit ? layout->digits[i] : layout->points[i - layout->digit_count];
-        if (!digit && e == NIXIE_CHANNEL_UNASSIGNED) {
+    for (uint8_t idx = 0U; idx < layout->digit_count + APP_DISPLAY_POINT_COUNT; ++idx) {
+        bool digit = idx < layout->digit_count;
+        uint8_t element_idx = digit ? layout->digits[idx] : layout->points[idx - layout->digit_count];
+        if (!digit && element_idx == NIXIE_CHANNEL_UNASSIGNED) {
             continue;
         }
-        if (e >= board->element_count || (used & (1U << e)) != 0U) {
-            return report(issue, NIXIE_INVALID_ARGUMENT, e);
+        if (element_idx >= board->element_count || (used & (1U << element_idx)) != 0U) {
+            return prv_report(issue, NIXIE_INVALID_ARGUMENT, element_idx);
         }
-        used |= (uint16_t)(1U << e);
-        uint16_t anode = (uint16_t)(1U << board->elements[e].anode_channel);
+        used |= (uint16_t)(1U << element_idx);
+        uint16_t anode = (uint16_t)(1U << board->elements[element_idx].anode_channel);
         if (digit) {
             digit_anodes |= anode;
         } else {
             separator_anodes |= anode;
         }
         if ((separator_anodes & digit_anodes) != 0U) {
-            return report(issue, NIXIE_INVALID_WIRING, e);
+            return prv_report(issue, NIXIE_INVALID_WIRING, element_idx);
         }
         uint16_t required = digit ? 0x3FFU : (1U << NIXIE_SYMBOL_ON);
-        if ((available_symbols(board->elements[e].tube) & required) != required) {
-            return report(issue, NIXIE_INVALID_SYMBOL, e);
+        if ((prv_available_symbols(board->elements[element_idx].tube) & required) != required) {
+            return prv_report(issue, NIXIE_INVALID_SYMBOL, element_idx);
         }
     }
-    return report(issue, NIXIE_OK, UINT8_MAX);
+    return prv_report(issue, NIXIE_OK, UINT8_MAX);
 }
 
 nixie_status_t app_ui_init(nixie_issue_t* issue) {
@@ -157,9 +157,9 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
     const app_display_profile_t* profile = app_display_profile();
     app_display_status_t display_status;
     if (!app_display_get_status(&display_status)) {
-        return report(issue, NIXIE_NOT_READY, UINT8_MAX);
+        return prv_report(issue, NIXIE_NOT_READY, UINT8_MAX);
     }
-    nixie_status_t result = validate_layout(&profile->board, profile->layout, issue);
+    nixie_status_t result = prv_validate_layout(&profile->board, profile->layout, issue);
     if (result != NIXIE_OK) {
         return result;
     }
@@ -179,7 +179,7 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
 
 /* A failed snapshot is transient. Readiness/range failures are explicit and
  * may blank time, without preventing independent sensor screens. */
-static bool read_clock(app_clock_datetime_t* datetime, bool* time_valid) {
+static bool prv_read_clock(app_clock_datetime_t* datetime, bool* time_valid) {
     app_clock_status_t status;
     if (!app_clock_get_status(&status)) {
         return false;
@@ -194,11 +194,11 @@ static bool read_clock(app_clock_datetime_t* datetime, bool* time_valid) {
     return true;
 }
 
-static uint8_t numeric_top_point(void) {
+static uint8_t prv_numeric_top_point(void) {
     return layout->digit_count == 6U ? APP_DISPLAY_POINT_RIGHT_TOP : APP_DISPLAY_POINT_LEFT_TOP;
 }
 
-static bool screen_available(screen_t candidate, bool date_valid, const app_bme280_readings_t* readings) {
+static bool prv_screen_available(screen_t candidate, bool date_valid, const app_bme280_readings_t* readings) {
     if (candidate == SCREEN_TIME) {
         return true;
     }
@@ -210,23 +210,23 @@ static bool screen_available(screen_t candidate, bool date_valid, const app_bme2
     }
     return candidate != SCREEN_TEMPERATURE ||
            readings->temperature_centi_c >= 0 ||
-           layout->points[numeric_top_point()] != NIXIE_CHANNEL_UNASSIGNED;
+           layout->points[prv_numeric_top_point()] != NIXIE_CHANNEL_UNASSIGNED;
 }
 
-static void step_screen(int8_t direction) {
+static void prv_step_screen(int8_t direction) {
     uint32_t now = bsp_time_ms();
     app_bme280_readings_t readings;
     const app_bme280_readings_t* sample = app_bme280_get(&readings) ? &readings : NULL;
     app_clock_datetime_t datetime;
     bool time_valid = false;
-    bool date_valid = read_clock(&datetime, &time_valid) && time_valid && app_clock_datetime_is_valid(&datetime);
-    if (!screen_available(screen, date_valid, sample)) {
+    bool date_valid = prv_read_clock(&datetime, &time_valid) && time_valid && app_clock_datetime_is_valid(&datetime);
+    if (!prv_screen_available(screen, date_valid, sample)) {
         screen = SCREEN_TIME;
     }
-    for (uint8_t i = 0U; i < SCREEN_COUNT; ++i) {
+    for (uint8_t idx = 0U; idx < SCREEN_COUNT; ++idx) {
         screen = direction > 0 ? (screen_t)((screen + 1U) % SCREEN_COUNT)
                                : (screen_t)((screen + SCREEN_COUNT - 1U) % SCREEN_COUNT);
-        if (screen_available(screen, date_valid, sample)) {
+        if (prv_screen_available(screen, date_valid, sample)) {
             break;
         }
     }
@@ -236,7 +236,7 @@ static void step_screen(int8_t direction) {
     last_poll_ms = now - APP_UI_POLL_MS;
 }
 
-static void finish_adjustment(uint32_t now) {
+static void prv_finish_adjustment(uint32_t now) {
     setting = SETTING_NONE;
     adjustment_direction = 0;
     fn_short_pending = false;
@@ -248,7 +248,7 @@ static void finish_adjustment(uint32_t now) {
     last_poll_ms = now - APP_UI_POLL_MS;
 }
 
-static void step_light_effect(void) {
+static void prv_step_light_effect(void) {
     app_light_status_t status;
     if (app_light_get_status(&status)) {
         ledfx_effect_t next = (ledfx_effect_t)((status.effect + 1U) % LEDFX_EFFECT_COUNT);
@@ -256,16 +256,16 @@ static void step_light_effect(void) {
     }
 }
 
-static uint8_t palette_index(ledfx_rgb_t color) {
-    for (uint8_t i = 0U; i < APP_UI_LIGHT_COLOR_COUNT; ++i) {
-        if (light_palette[i].r == color.r && light_palette[i].g == color.g && light_palette[i].b == color.b) {
-            return i + 1U;
+static uint8_t prv_palette_index(ledfx_rgb_t color) {
+    for (uint8_t idx = 0U; idx < APP_UI_LIGHT_COLOR_COUNT; ++idx) {
+        if (light_palette[idx].r == color.r && light_palette[idx].g == color.g && light_palette[idx].b == color.b) {
+            return idx + 1U;
         }
     }
     return 0U; /* Custom RGB from the CLI; do not change it just by entering. */
 }
 
-static bool read_setting_value(setting_id_t id, uint8_t* value) {
+static bool prv_read_setting_value(setting_id_t id, uint8_t* value) {
     app_light_status_t status;
     if (!app_light_get_status(&status)) {
         return false;
@@ -278,10 +278,10 @@ static bool read_setting_value(setting_id_t id, uint8_t* value) {
             *value = status.speed;
             break;
         case SETTING_LIGHT_PRIMARY:
-            *value = palette_index(status.primary);
+            *value = prv_palette_index(status.primary);
             break;
         case SETTING_LIGHT_SECONDARY:
-            *value = palette_index(status.secondary);
+            *value = prv_palette_index(status.secondary);
             break;
         default:
             return false;
@@ -289,7 +289,7 @@ static bool read_setting_value(setting_id_t id, uint8_t* value) {
     return true;
 }
 
-static bool write_setting_value(setting_id_t id, uint8_t value) {
+static bool prv_write_setting_value(setting_id_t id, uint8_t value) {
     if (id == SETTING_LIGHT_BRIGHTNESS) {
         return app_light_set_brightness(value);
     }
@@ -311,13 +311,13 @@ static bool write_setting_value(setting_id_t id, uint8_t value) {
     return app_light_set_colors(status.primary, status.secondary);
 }
 
-static void next_setting(uint32_t now) {
+static void prv_next_setting(uint32_t now) {
     setting_id_t next = (setting_id_t)(setting + 1U);
     if (next == SETTING_COUNT) {
         next = SETTING_LIGHT_BRIGHTNESS;
     }
     uint8_t value;
-    if (!read_setting_value(next, &value)) {
+    if (!prv_read_setting_value(next, &value)) {
         return;
     }
     app_light_preview_t preview = APP_LIGHT_PREVIEW_NONE;
@@ -336,9 +336,9 @@ static void next_setting(uint32_t now) {
     last_poll_ms = now - APP_UI_POLL_MS;
 }
 
-static void step_setting(int8_t direction) {
+static void prv_step_setting(int8_t direction) {
     uint8_t value;
-    if (!read_setting_value(setting, &value)) {
+    if (!prv_read_setting_value(setting, &value)) {
         return;
     }
     const setting_range_t* range = &setting_ranges[setting];
@@ -349,10 +349,10 @@ static void step_setting(int8_t direction) {
     } else {
         value = value > range->minimum ? value - 1U : (range->wrap ? range->maximum : range->minimum);
     }
-    (void)write_setting_value(setting, value);
+    (void)prv_write_setting_value(setting, value);
 }
 
-static void repeat_adjustment(uint32_t now) {
+static void prv_repeat_adjustment(uint32_t now) {
     if (adjustment_direction == 0) {
         return;
     }
@@ -362,7 +362,7 @@ static void repeat_adjustment(uint32_t now) {
     uint32_t held_ms = now - setting_hold_started_ms;
     uint32_t interval_ms = held_ms >= 2500U ? 20U : (held_ms >= 1200U ? 60U : 150U);
     if (held_ms >= APP_UI_SETTING_REPEAT_DELAY_MS && (uint32_t)(now - setting_last_step_ms) >= interval_ms) {
-        step_setting(adjustment_direction);
+        prv_step_setting(adjustment_direction);
         setting_last_step_ms = now;
     }
 }
@@ -384,14 +384,14 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
                     adjustment_direction = key == APP_UI_KEY_RIGHT ? 1 : -1;
                     setting_hold_started_ms = now;
                     setting_last_step_ms = now;
-                    step_setting(adjustment_direction);
+                    prv_step_setting(adjustment_direction);
                 } else if (key == APP_UI_KEY_OK) {
-                    finish_adjustment(now);
+                    prv_finish_adjustment(now);
                 }
             } else if (key == APP_UI_KEY_RIGHT) {
-                step_screen(1);
+                prv_step_screen(1);
             } else if (key == APP_UI_KEY_LEFT) {
-                step_screen(-1);
+                prv_step_screen(-1);
             }
             (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_VOLUME, APP_UI_BEEP_DURATION_MS);
             break;
@@ -407,7 +407,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
                 if (setting != SETTING_NONE) {
                     break;
                 }
-                next_setting(now);
+                prv_next_setting(now);
             }
             (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_VOLUME, APP_UI_BEEP_DURATION_MS * 4U);
             break;
@@ -420,9 +420,9 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
             if (key == APP_UI_KEY_FN && fn_short_pending) {
                 fn_short_pending = false;
                 if (setting != SETTING_NONE) {
-                    next_setting(now);
+                    prv_next_setting(now);
                 } else {
-                    step_light_effect();
+                    prv_step_light_effect();
                 }
             }
             break;
@@ -431,38 +431,38 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     }
 }
 
-static void set_point(uint8_t* symbols, uint8_t point) {
-    uint8_t e = layout->points[point];
-    if (e != NIXIE_CHANNEL_UNASSIGNED) {
-        symbols[e] = NIXIE_SYMBOL_ON;
+static void prv_set_point(uint8_t* symbols, uint8_t point) {
+    uint8_t element_idx = layout->points[point];
+    if (element_idx != NIXIE_CHANNEL_UNASSIGNED) {
+        symbols[element_idx] = NIXIE_SYMBOL_ON;
     }
 }
 
-static void put_pair(uint8_t* symbols, uint8_t position, uint8_t value) {
+static void prv_put_pair(uint8_t* symbols, uint8_t position, uint8_t value) {
     symbols[layout->digits[position]] = value / 10U;
     symbols[layout->digits[position + 1U]] = value % 10U;
 }
 
-static uint16_t render_time(uint8_t* symbols, const app_clock_datetime_t* datetime, bool time_valid) {
+static uint16_t prv_render_time(uint8_t* symbols, const app_clock_datetime_t* datetime, bool time_valid) {
     uint16_t blink_elements = 0U;
     if (time_valid) {
-        put_pair(symbols, 0U, datetime->hour);
-        put_pair(symbols, 2U, datetime->minute);
+        prv_put_pair(symbols, 0U, datetime->hour);
+        prv_put_pair(symbols, 2U, datetime->minute);
         if (layout->digit_count == 6U) {
-            put_pair(symbols, 4U, datetime->second);
+            prv_put_pair(symbols, 4U, datetime->second);
         }
-        for (uint8_t p = 0U; p < APP_DISPLAY_POINT_COUNT; ++p) {
-            uint8_t e = layout->points[p];
-            if (e != NIXIE_CHANNEL_UNASSIGNED) {
-                set_point(symbols, p);
-                blink_elements |= (uint16_t)(1U << e);
+        for (uint8_t point_idx = 0U; point_idx < APP_DISPLAY_POINT_COUNT; ++point_idx) {
+            uint8_t element_idx = layout->points[point_idx];
+            if (element_idx != NIXIE_CHANNEL_UNASSIGNED) {
+                prv_set_point(symbols, point_idx);
+                blink_elements |= (uint16_t)(1U << element_idx);
             }
         }
     }
     return blink_elements;
 }
 
-static bool put_unsigned(uint8_t* symbols, uint32_t value, uint8_t end) {
+static bool prv_put_unsigned(uint8_t* symbols, uint32_t value, uint8_t end) {
     do {
         if (end == 0U) {
             return false;
@@ -475,22 +475,22 @@ static bool put_unsigned(uint8_t* symbols, uint32_t value, uint8_t end) {
 
 /* Fractional input is in tenths. Select an internal dot on the correct side
  * of its digit, then fall back to the last external lower point. */
-static bool render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, bool fractional, bool negative) {
+static bool prv_render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, bool fractional, bool negative) {
     uint8_t count = layout->digit_count;
     uint8_t position = count - 2U;
-    uint8_t e = layout->digits[position + 1U];
-    const nixie_tube_t* tube = board->elements[e].tube;
-    bool internal = tube->dot_before_digit && (available_symbols(tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U;
+    uint8_t element_idx = layout->digits[position + 1U];
+    const nixie_tube_t* tube = board->elements[element_idx].tube;
+    bool internal = tube->dot_before_digit && (prv_available_symbols(tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U;
     if (!internal) {
-        e = layout->digits[position];
-        tube = board->elements[e].tube;
-        internal = !tube->dot_before_digit && (available_symbols(tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U;
+        element_idx = layout->digits[position];
+        tube = board->elements[element_idx].tube;
+        internal = !tube->dot_before_digit && (prv_available_symbols(tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U;
     }
-    uint8_t bottom = numeric_top_point() + 1U;
+    uint8_t bottom = prv_numeric_top_point() + 1U;
     if (fractional && !internal) {
         position = count - 3U;
         uint32_t limit = 1U;
-        for (uint8_t i = 0U; i <= position; ++i) {
+        for (uint8_t idx = 0U; idx <= position; ++idx) {
             limit *= 10U;
         }
         if (layout->points[bottom] == NIXIE_CHANNEL_UNASSIGNED || value / 10U >= limit) {
@@ -499,52 +499,53 @@ static bool render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, bool
         }
     }
     if (fractional) {
-        if (!put_unsigned(symbols, value / 10U, position + 1U)) {
+        if (!prv_put_unsigned(symbols, value / 10U, position + 1U)) {
             return false;
         }
         symbols[layout->digits[position + 1U]] = (uint8_t)(value % 10U);
         if (internal) {
-            *dots |= (uint16_t)(1U << e);
+            *dots |= (uint16_t)(1U << element_idx);
         } else {
-            set_point(symbols, bottom);
+            prv_set_point(symbols, bottom);
         }
-    } else if (!put_unsigned(symbols, value, count)) {
+    } else if (!prv_put_unsigned(symbols, value, count)) {
         return false;
     }
     if (negative && value != 0U) {
-        set_point(symbols, numeric_top_point());
+        prv_set_point(symbols, prv_numeric_top_point());
     }
     return true;
 }
 
-static void show_setting(void) {
+static void prv_show_setting(void) {
     uint8_t value;
-    if (!read_setting_value(setting, &value)) {
+    if (!prv_read_setting_value(setting, &value)) {
         return;
     }
     app_display_frame_t frame = {.element_count = board->element_count};
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
     frame.symbols[layout->digits[0]] = (uint8_t)setting;
-    (void)put_unsigned(frame.symbols, value, layout->digit_count);
+    (void)prv_put_unsigned(frame.symbols, value, layout->digit_count);
     (void)app_display_present(&frame);
 }
 
-static void update_view(uint32_t now, bool can_render) {
+static void prv_update_view(uint32_t now, bool can_render) {
     app_clock_datetime_t datetime;
     bool time_valid;
-    if (!read_clock(&datetime, &time_valid)) {
+    if (!prv_read_clock(&datetime, &time_valid)) {
         return;
     }
     bool date_valid = time_valid && app_clock_datetime_is_valid(&datetime);
     app_bme280_readings_t readings;
     const app_bme280_readings_t* sample = app_bme280_get(&readings) ? &readings : NULL;
     uint32_t duration = manual ? APP_UI_MANUAL_MS : (screen == SCREEN_TIME ? APP_UI_TIME_MS : APP_UI_INFO_MS);
-    if ((uint32_t)(now - screen_started_ms) >= duration || (manual && !screen_available(screen, date_valid, sample))) {
+    if ((uint32_t)(now - screen_started_ms) >= duration ||
+        (manual && !prv_screen_available(screen, date_valid, sample))) {
         screen = manual ? SCREEN_TIME : (screen_t)((screen + 1U) % SCREEN_COUNT);
         manual = false;
         screen_started_ms = now;
     }
-    screen_t shown = screen_available(screen, date_valid, sample) ? screen : SCREEN_TIME;
+    screen_t shown = prv_screen_available(screen, date_valid, sample) ? screen : SCREEN_TIME;
     if (!can_render) {
         return;
     }
@@ -553,22 +554,28 @@ static void update_view(uint32_t now, bool can_render) {
     bool formatted = true;
     switch (shown) {
         case SCREEN_DATE:
-            put_pair(frame.symbols, 0U, datetime.day);
-            put_pair(frame.symbols, 2U, datetime.month);
-            set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_BOTTOM);
+            prv_put_pair(frame.symbols, 0U, datetime.day);
+            prv_put_pair(frame.symbols, 2U, datetime.month);
+            prv_set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_BOTTOM);
             if (layout->digit_count == 6U) {
-                put_pair(frame.symbols, 4U, (uint8_t)(datetime.year % 100U));
-                set_point(frame.symbols, APP_DISPLAY_POINT_RIGHT_BOTTOM);
+                prv_put_pair(frame.symbols, 4U, (uint8_t)(datetime.year % 100U));
+                prv_set_point(frame.symbols, APP_DISPLAY_POINT_RIGHT_BOTTOM);
             }
             break;
         case SCREEN_TEMPERATURE: {
-            int32_t t = sample->temperature_centi_c;
-            uint32_t magnitude = t < 0 ? 0U - (uint32_t)t : (uint32_t)t;
-            formatted = render_number(frame.symbols, &frame.dot_elements, (magnitude + 5U) / 10U, true, t < 0);
+            int32_t temperature_centi = sample->temperature_centi_c;
+            uint32_t magnitude = temperature_centi < 0 ? 0U - (uint32_t)temperature_centi : (uint32_t)temperature_centi;
+            formatted = prv_render_number(
+                frame.symbols,
+                &frame.dot_elements,
+                (magnitude + 5U) / 10U,
+                true,
+                temperature_centi < 0
+            );
             break;
         }
         case SCREEN_HUMIDITY:
-            formatted = render_number(
+            formatted = prv_render_number(
                 frame.symbols,
                 &frame.dot_elements,
                 (sample->humidity_centi_percent + 5U) / 10U,
@@ -579,7 +586,7 @@ static void update_view(uint32_t now, bool can_render) {
         case SCREEN_PRESSURE:
             /* Integer mmHg, using 133.322 Pa/mmHg. Bosch pressure is Pa * 100;
              * the bounded sensor range keeps this multiplication within uint32. */
-            formatted = render_number(
+            formatted = prv_render_number(
                 frame.symbols,
                 &frame.dot_elements,
                 (sample->pressure_centi_pa * 10U + 66661U) / 133322U,
@@ -588,13 +595,13 @@ static void update_view(uint32_t now, bool can_render) {
             );
             break;
         default:
-            frame.blink_elements = render_time(frame.symbols, &datetime, time_valid);
+            frame.blink_elements = prv_render_time(frame.symbols, &datetime, time_valid);
             break;
     }
     if (!formatted) {
         memset(frame.symbols, NIXIE_SYMBOL_BLANK, board->element_count);
         frame.dot_elements = 0U;
-        frame.blink_elements = render_time(frame.symbols, &datetime, time_valid);
+        frame.blink_elements = prv_render_time(frame.symbols, &datetime, time_valid);
     }
     (void)app_display_present(&frame);
 }
@@ -605,9 +612,9 @@ void app_ui_process(bool can_render) {
     }
     uint32_t now = bsp_time_ms();
     if (setting != SETTING_NONE) {
-        repeat_adjustment(now);
+        prv_repeat_adjustment(now);
         if ((uint32_t)(now - setting_activity_ms) >= APP_UI_SETTING_TIMEOUT_MS) {
-            finish_adjustment(now);
+            prv_finish_adjustment(now);
         }
     }
     if (!view_started) {
@@ -624,9 +631,9 @@ void app_ui_process(bool can_render) {
     last_poll_ms = now;
     if (setting != SETTING_NONE) {
         if (can_render) {
-            show_setting();
+            prv_show_setting();
         }
         return;
     }
-    update_view(now, can_render);
+    prv_update_view(now, can_render);
 }

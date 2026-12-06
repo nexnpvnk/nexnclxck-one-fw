@@ -10,7 +10,7 @@ static bool enabled;
 static uint32_t frequency_hz = BSP_BUZZER_FREQ_DEFAULT_HZ;
 static uint8_t volume_percent = BSP_BUZZER_VOLUME_DEFAULT_PERCENT;
 
-static uint32_t timer_tick_hz(void) {
+static uint32_t prv_timer_tick_hz(void) {
     uint32_t clock_hz = SystemCoreClock;
     uint32_t divider = (RCC->CFGR & RCC_CFGR_PPRE) >> RCC_CFGR_PPRE_Pos;
 
@@ -23,7 +23,7 @@ static uint32_t timer_tick_hz(void) {
     return clock_hz / (TIM16->PSC + 1U);
 }
 
-static uint32_t calculate_compare(uint32_t period) {
+static uint32_t prv_calculate_compare(uint32_t period) {
     if (!enabled || volume_percent == 0U) {
         return 0U;
     }
@@ -35,12 +35,12 @@ static uint32_t calculate_compare(uint32_t period) {
     return (max_compare * volume_percent + 50U) / 100U;
 }
 
-static bool configure_frequency(uint32_t requested_hz) {
+static bool prv_configure_frequency(uint32_t requested_hz) {
     if (requested_hz < BSP_BUZZER_FREQ_MIN_HZ || requested_hz > BSP_BUZZER_FREQ_MAX_HZ) {
         return false;
     }
 
-    uint32_t tick_hz = timer_tick_hz();
+    uint32_t tick_hz = prv_timer_tick_hz();
 
     if (tick_hz == 0U) {
         return false;
@@ -63,7 +63,7 @@ static bool configure_frequency(uint32_t requested_hz) {
 
     TIM16->ARR = period - 1U;
 
-    TIM16->CCR1 = calculate_compare(period);
+    TIM16->CCR1 = prv_calculate_compare(period);
 
     timer->CR1 = cr1;
 
@@ -75,7 +75,7 @@ bool bsp_buzzer_init(void) {
         return true;
     }
 
-    if ((RCC->APB2ENR & RCC_APB2ENR_TIM16EN) == 0U || !configure_frequency(BSP_BUZZER_FREQ_DEFAULT_HZ)) {
+    if ((RCC->APB2ENR & RCC_APB2ENR_TIM16EN) == 0U || !prv_configure_frequency(BSP_BUZZER_FREQ_DEFAULT_HZ)) {
         return false;
     }
 
@@ -100,7 +100,7 @@ bool bsp_buzzer_init(void) {
 }
 
 bool bsp_buzzer_set_frequency(uint32_t requested_hz) {
-    if (!initialized || !configure_frequency(requested_hz)) {
+    if (!initialized || !prv_configure_frequency(requested_hz)) {
         return false;
     }
 
@@ -118,21 +118,21 @@ bool bsp_buzzer_set_volume(uint8_t requested_percent) {
 
     uint32_t period = TIM16->ARR + 1U;
 
-    TIM16->CCR1 = calculate_compare(period);
+    TIM16->CCR1 = prv_calculate_compare(period);
 
     return true;
 }
 
-bool bsp_buzzer_set_enabled(bool on) {
+bool bsp_buzzer_set_enabled(bool requested_enabled) {
     if (!initialized) {
         return false;
     }
 
-    enabled = on;
+    enabled = requested_enabled;
 
     uint32_t period = TIM16->ARR + 1U;
 
-    TIM16->CCR1 = calculate_compare(period);
+    TIM16->CCR1 = prv_calculate_compare(period);
 
     return true;
 }

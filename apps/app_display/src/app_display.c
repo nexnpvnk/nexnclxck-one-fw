@@ -18,7 +18,10 @@ static nixie_issue_t last_issue = {NIXIE_NOT_READY, UINT8_MAX};
 static bool initialized;
 static bool enabled;
 
-static nixie_status_t publish_configuration(const display_parameters_t* candidate, const app_display_frame_t* content) {
+static nixie_status_t prv_publish_configuration(
+    const display_parameters_t* candidate,
+    const app_display_frame_t* content
+) {
     const app_display_profile_t* profile = &display_default_profile;
     if (content == NULL ||
         profile->board.element_count == 0U ||
@@ -42,9 +45,9 @@ static nixie_status_t publish_configuration(const display_parameters_t* candidat
         nixie_compile(&profile->board, &candidate->timing, &frame, bsp_nixie_caps(), &scratch_plan, &last_issue);
     if (result == NIXIE_OK) {
         uint16_t rtc_anodes = 0U;
-        for (uint8_t e = 0U; e < content->element_count; ++e) {
-            if ((content->blink_elements & (1U << e)) != 0U) {
-                rtc_anodes |= (uint16_t)(1U << profile->board.elements[e].anode_channel);
+        for (uint8_t element_idx = 0U; element_idx < content->element_count; ++element_idx) {
+            if ((content->blink_elements & (1U << element_idx)) != 0U) {
+                rtc_anodes |= (uint16_t)(1U << profile->board.elements[element_idx].anode_channel);
             }
         }
         result = bsp_nixie_present(&scratch_plan, rtc_anodes);
@@ -72,7 +75,7 @@ bool app_display_init(void) {
     };
     app_display_frame_t blank = {.element_count = display_default_profile.board.element_count};
     memset(blank.symbols, NIXIE_SYMBOL_BLANK, sizeof(blank.symbols));
-    return publish_configuration(&defaults, &blank) == NIXIE_OK;
+    return prv_publish_configuration(&defaults, &blank) == NIXIE_OK;
 }
 
 const app_display_profile_t* app_display_profile(void) {
@@ -93,7 +96,7 @@ nixie_status_t app_display_present(const app_display_frame_t* frame) {
         memcmp(frame->symbols, current_frame.symbols, frame->element_count) == 0) {
         return NIXIE_OK;
     }
-    return publish_configuration(&parameters, frame);
+    return prv_publish_configuration(&parameters, frame);
 }
 
 nixie_status_t app_display_set_parameters(uint16_t brightness_pm, uint16_t refresh_rate_hz, uint16_t blanking_time_us) {
@@ -104,7 +107,7 @@ nixie_status_t app_display_set_parameters(uint16_t brightness_pm, uint16_t refre
     candidate.brightness_pm = brightness_pm;
     candidate.timing.refresh_rate_hz = refresh_rate_hz;
     candidate.timing.blanking_time_us = blanking_time_us;
-    return publish_configuration(&candidate, &current_frame);
+    return prv_publish_configuration(&candidate, &current_frame);
 }
 
 bool app_display_get_status(app_display_status_t* status) {

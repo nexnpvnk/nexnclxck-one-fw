@@ -5,7 +5,7 @@
 
 static bool ready;
 
-static bool wait_flag(uint32_t flag) {
+static bool prv_wait_flag(uint32_t flag) {
     uint32_t start = bsp_time_ms();
     while ((RTC->ISR & flag) == 0U) {
         if ((uint32_t)(bsp_time_ms() - start) >= 1000U) {
@@ -16,13 +16,13 @@ static bool wait_flag(uint32_t flag) {
 }
 
 /* WPR must be unlocked. Writing ones preserves unrelated write-zero flags. */
-static bool sync_shadow(void) {
+static bool prv_sync_shadow(void) {
     RTC->CR &= ~RTC_CR_BYPSHAD;
     RTC->ISR = ~(RTC_ISR_RSF | RTC_ISR_INIT);
-    return wait_flag(RTC_ISR_RSF);
+    return prv_wait_flag(RTC_ISR_RSF);
 }
 
-static bool rtc_begin_update(void) {
+static bool prv_rtc_begin_update(void) {
     if ((RCC->BDCR & (RCC_BDCR_RTCEN | RCC_BDCR_LSERDY)) != (RCC_BDCR_RTCEN | RCC_BDCR_LSERDY)) {
         ready = false;
         return false;
@@ -31,13 +31,13 @@ static bool rtc_begin_update(void) {
     RTC->WPR = 0xCAU;
     RTC->WPR = 0x53U;
     /* ES0202 2.11.4: synchronize shadow registers before re-entering INIT. */
-    if ((RTC->ISR & RTC_ISR_INITS) != 0U && !sync_shadow()) {
+    if ((RTC->ISR & RTC_ISR_INITS) != 0U && !prv_sync_shadow()) {
         RTC->WPR = 0xFFU;
         ready = false;
         return false;
     }
     RTC->ISR |= RTC_ISR_INIT;
-    if (!wait_flag(RTC_ISR_INITF)) {
+    if (!prv_wait_flag(RTC_ISR_INITF)) {
         RTC->ISR &= ~RTC_ISR_INIT;
         RTC->WPR = 0xFFU;
         ready = false;
@@ -46,9 +46,9 @@ static bool rtc_begin_update(void) {
     return true;
 }
 
-static bool rtc_end_update(void) {
+static bool prv_rtc_end_update(void) {
     RTC->ISR &= ~RTC_ISR_INIT;
-    ready = sync_shadow();
+    ready = prv_sync_shadow();
     RTC->WPR = 0xFFU;
     return ready;
 }
@@ -58,14 +58,14 @@ void bsp_rtc_hw_init(void) {
      * the output driver independently of the GPIO mode. No pull on the LED. */
     GPIOC->MODER &= ~GPIO_MODER_MODER13;
     GPIOC->PUPDR &= ~GPIO_PUPDR_PUPDR13;
-    if (!rtc_begin_update()) {
+    if (!prv_rtc_begin_update()) {
         Error_Handler();
     }
     RTC->CR = (RTC->CR & ~(RTC_CR_FMT | RTC_CR_OSEL | RTC_CR_POL | RTC_CR_BYPSHAD)) | RTC_CR_COE | RTC_CR_COSEL;
     RTC->PRER = 255U;
     RTC->PRER |= RTC_PRER_PREDIV_A;
     RTC->TAFCR &= ~RTC_TAFCR_ALARMOUTTYPE;
-    if (!rtc_end_update()) {
+    if (!prv_rtc_end_update()) {
         Error_Handler();
     }
 }
@@ -73,11 +73,11 @@ void bsp_rtc_hw_init(void) {
 #define BSP_RTC_YEAR_BASE 2000U
 #define BSP_RTC_BKP_MAGIC 0x434C4B31U /* "CLK1" */
 
-static uint8_t from_bcd(uint32_t value) {
+static uint8_t prv_from_bcd(uint32_t value) {
     return (uint8_t)((value >> 4U) * 10U + (value & 15U));
 }
 
-static uint32_t to_bcd(uint32_t value) {
+static uint32_t prv_to_bcd(uint32_t value) {
     return ((value / 10U) << 4U) | (value % 10U);
 }
 
@@ -96,13 +96,13 @@ bool bsp_rtc_read(bsp_rtc_datetime_t* datetime) {
         if (subsecond != after) {
             continue;
         }
-        datetime->year = BSP_RTC_YEAR_BASE + from_bcd((date & (RTC_DR_YT | RTC_DR_YU)) >> RTC_DR_YU_Pos);
-        datetime->month = from_bcd((date & (RTC_DR_MT | RTC_DR_MU)) >> RTC_DR_MU_Pos);
-        datetime->day = from_bcd((date & (RTC_DR_DT | RTC_DR_DU)) >> RTC_DR_DU_Pos);
+        datetime->year = BSP_RTC_YEAR_BASE + prv_from_bcd((date & (RTC_DR_YT | RTC_DR_YU)) >> RTC_DR_YU_Pos);
+        datetime->month = prv_from_bcd((date & (RTC_DR_MT | RTC_DR_MU)) >> RTC_DR_MU_Pos);
+        datetime->day = prv_from_bcd((date & (RTC_DR_DT | RTC_DR_DU)) >> RTC_DR_DU_Pos);
         datetime->weekday = (uint8_t)((date & RTC_DR_WDU) >> RTC_DR_WDU_Pos);
-        datetime->hour = from_bcd((time & (RTC_TR_HT | RTC_TR_HU)) >> RTC_TR_HU_Pos);
-        datetime->minute = from_bcd((time & (RTC_TR_MNT | RTC_TR_MNU)) >> RTC_TR_MNU_Pos);
-        datetime->second = from_bcd((time & (RTC_TR_ST | RTC_TR_SU)) >> RTC_TR_SU_Pos);
+        datetime->hour = prv_from_bcd((time & (RTC_TR_HT | RTC_TR_HU)) >> RTC_TR_HU_Pos);
+        datetime->minute = prv_from_bcd((time & (RTC_TR_MNT | RTC_TR_MNU)) >> RTC_TR_MNU_Pos);
+        datetime->second = prv_from_bcd((time & (RTC_TR_ST | RTC_TR_SU)) >> RTC_TR_SU_Pos);
         return true;
     }
     return false;
@@ -125,17 +125,17 @@ bool bsp_rtc_write(const bsp_rtc_datetime_t* datetime) {
     }
     PWR->CR |= PWR_CR_DBP;
     RTC->BKP0R = 0U;
-    if (!rtc_begin_update()) {
+    if (!prv_rtc_begin_update()) {
         return false;
     }
     /* Date and time form one update; validity is published only after synchronization. */
-    RTC->TR = (to_bcd(datetime->hour) << RTC_TR_HU_Pos) | (to_bcd(datetime->minute) << RTC_TR_MNU_Pos) |
-              (to_bcd(datetime->second) << RTC_TR_SU_Pos);
-    RTC->DR = (to_bcd(datetime->year - BSP_RTC_YEAR_BASE) << RTC_DR_YU_Pos) |
-              ((uint32_t)datetime->weekday << RTC_DR_WDU_Pos) | (to_bcd(datetime->month) << RTC_DR_MU_Pos) |
-              (to_bcd(datetime->day) << RTC_DR_DU_Pos);
+    RTC->TR = (prv_to_bcd(datetime->hour) << RTC_TR_HU_Pos) | (prv_to_bcd(datetime->minute) << RTC_TR_MNU_Pos) |
+              (prv_to_bcd(datetime->second) << RTC_TR_SU_Pos);
+    RTC->DR = (prv_to_bcd(datetime->year - BSP_RTC_YEAR_BASE) << RTC_DR_YU_Pos) |
+              ((uint32_t)datetime->weekday << RTC_DR_WDU_Pos) | (prv_to_bcd(datetime->month) << RTC_DR_MU_Pos) |
+              (prv_to_bcd(datetime->day) << RTC_DR_DU_Pos);
     RTC->CR |= RTC_CR_COE | RTC_CR_COSEL;
-    if (!rtc_end_update()) {
+    if (!prv_rtc_end_update()) {
         return false;
     }
     RTC->BKP0R = BSP_RTC_BKP_MAGIC;

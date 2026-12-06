@@ -29,29 +29,29 @@ static struct {
     uint32_t last_print_ms;
 } watch;
 
-static void app_cli_cancel(void) {
+static void prv_cancel(void) {
     watch.console = NULL;
 }
 
-static const char* watch_name(app_cli_watch_t source) {
+static const char* prv_watch_name(app_cli_watch_t source) {
     return source == APP_CLI_WATCH_HV ? "HV" : "BME280";
 }
 
 void app_cli_watch_start(app_cli_watch_t source, void* ctx) {
     if (watch.console != NULL && watch.source != source) {
-        WSH_SHELL_PRINT_INFO("%s monitor replaced by %s\n", watch_name(watch.source), watch_name(source));
+        WSH_SHELL_PRINT_INFO("%s monitor replaced by %s\n", prv_watch_name(watch.source), prv_watch_name(source));
     }
     watch.console = ctx;
     watch.source = source;
     watch.last_print_ms = bsp_time_ms();
-    WSH_SHELL_PRINT_SYS("%s watch; Ctrl+C to stop output\n", watch_name(source));
+    WSH_SHELL_PRINT_SYS("%s watch; Ctrl+C to stop output\n", prv_watch_name(source));
 }
 
 bool app_cli_init(void) {
     if (!shell_commands_attach(app_cli_commands, WSH_SHELL_ARR_LEN(app_cli_commands))) {
         return false;
     }
-    shell_set_cancel_handler(app_cli_cancel);
+    shell_set_cancel_handler(prv_cancel);
     return true;
 }
 
@@ -61,7 +61,7 @@ void app_cli_process(void) {
     }
     WshShell_t* console = watch.console;
     if (!WshShell_IsAuth(console) || console->Interact.Handler != NULL) {
-        app_cli_cancel();
+        prv_cancel();
         return;
     }
     uint32_t now = bsp_time_ms();
@@ -73,8 +73,8 @@ void app_cli_process(void) {
     WSH_SHELL_PRINT("\r\033[2K");
     bool available = watch.source == APP_CLI_WATCH_HV ? app_cli_hv_watch_print() : app_cli_bme280_watch_print();
     if (!available) {
-        WSH_SHELL_PRINT_ERR("%s monitor stopped: status unavailable\n", watch_name(watch.source));
-        app_cli_cancel();
+        WSH_SHELL_PRINT_ERR("%s monitor stopped: status unavailable\n", prv_watch_name(watch.source));
+        prv_cancel();
     }
     /* Background output needs to preserve the editor cursor. The shell's
      * RefreshConsoleFromInterBuff resets it to the end of the input. */

@@ -30,7 +30,7 @@ static const WshShellOption_t set_opts[] = {
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
-static WSH_SHELL_RET_STATE_t print_status(void) {
+static WSH_SHELL_RET_STATE_t prv_print_status(void) {
     bsp_buzzer_status_t status;
 
     if (!bsp_buzzer_get_status(&status)) {
@@ -58,7 +58,7 @@ static WSH_SHELL_RET_STATE_t print_status(void) {
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t read_handler(
+static WSH_SHELL_RET_STATE_t prv_read_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -69,7 +69,7 @@ static WSH_SHELL_RET_STATE_t read_handler(
     if (result != APP_CLI_ARGS_READY) {
         return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    return print_status();
+    return prv_print_status();
 }
 
 /**
@@ -80,7 +80,7 @@ static WSH_SHELL_RET_STATE_t read_handler(
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t set_handler(
+static WSH_SHELL_RET_STATE_t prv_set_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -124,7 +124,7 @@ static WSH_SHELL_RET_STATE_t set_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     WSH_SHELL_PRINT_INFO("Buzzer parameters updated\n");
-    return print_status();
+    return prv_print_status();
 }
 
 /**
@@ -136,7 +136,7 @@ static WSH_SHELL_RET_STATE_t set_handler(
  * \param[in]       enabled: Requested buzzer state
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t control_handler(
+static WSH_SHELL_RET_STATE_t prv_control_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -157,22 +157,22 @@ static WSH_SHELL_RET_STATE_t control_handler(
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
 
-static WSH_SHELL_RET_STATE_t on_handler(
+static WSH_SHELL_RET_STATE_t prv_on_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
     void* ctx
 ) {
-    return control_handler(cmd, argc, argv, ctx, true);
+    return prv_control_handler(cmd, argc, argv, ctx, true);
 }
 
-static WSH_SHELL_RET_STATE_t off_handler(
+static WSH_SHELL_RET_STATE_t prv_off_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
     void* ctx
 ) {
-    return control_handler(cmd, argc, argv, ctx, false);
+    return prv_control_handler(cmd, argc, argv, ctx, false);
 }
 
 static const WshShellCmd_t on_cmd = {
@@ -181,7 +181,7 @@ static const WshShellCmd_t on_cmd = {
     .Descr = "Enable buzzer",
     .Options = control_opts,
     .OptNum = WSH_SHELL_ARR_LEN(control_opts),
-    .Handler = on_handler,
+    .Handler = prv_on_handler,
 };
 
 static const WshShellCmd_t off_cmd = {
@@ -190,7 +190,7 @@ static const WshShellCmd_t off_cmd = {
     .Descr = "Disable buzzer",
     .Options = control_opts,
     .OptNum = WSH_SHELL_ARR_LEN(control_opts),
-    .Handler = off_handler,
+    .Handler = prv_off_handler,
 };
 
 static const WshShellCmd_t set_cmd = {
@@ -199,7 +199,7 @@ static const WshShellCmd_t set_cmd = {
     .Descr = "Set buzzer parameters: buzzer set [-f <Hz>] [-v <percent>] (either or both)",
     .Options = set_opts,
     .OptNum = WSH_SHELL_ARR_LEN(set_opts),
-    .Handler = set_handler,
+    .Handler = prv_set_handler,
 };
 
 static const WshShellCmd_t* const subcommands[] = {
@@ -214,7 +214,7 @@ const WshShellCmd_t app_cli_buzzer_cmd = {
     .Descr = "Buzzer control",
     .Options = read_opts,
     .OptNum = WSH_SHELL_ARR_LEN(read_opts),
-    .Handler = read_handler,
+    .Handler = prv_read_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),
 };
