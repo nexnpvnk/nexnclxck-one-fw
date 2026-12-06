@@ -214,8 +214,6 @@ static WSH_SHELL_RET_STATE_t set_handler(
     uint32_t voltage_v = 0U;
     uint32_t frequency_hz = 0U;
     const char* values[OPT_END];
-    const char* voltage_text;
-    const char* frequency_text;
     bool has_voltage;
     bool has_frequency;
 
@@ -223,28 +221,26 @@ static WSH_SHELL_RET_STATE_t set_handler(
     if (args_result != APP_CLI_ARGS_READY) {
         return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    voltage_text = values[OPT_VOLTAGE];
-    frequency_text = values[OPT_FREQUENCY];
-    has_voltage = voltage_text != NULL;
-    has_frequency = frequency_text != NULL;
+    has_voltage = values[OPT_VOLTAGE] != NULL;
+    has_frequency = values[OPT_FREQUENCY] != NULL;
     if (!has_voltage && !has_frequency) {
         WSH_SHELL_PRINT_WARN("Specify --voltage or --frequency (or both); see hv set --help\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (has_voltage && !app_cli_parse_u32(voltage_text, UINT32_MAX, false, &voltage_v)) {
-        WSH_SHELL_PRINT_WARN("Invalid voltage: expected an integer (100..250 V)\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    if (has_voltage && (voltage_v < APP_HV_MIN_VOLTAGE_V || voltage_v > APP_HV_MAX_VOLTAGE_V)) {
-        WSH_SHELL_PRINT_WARN("Voltage must be 100..250 V\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    if (has_frequency && !app_cli_parse_u32(frequency_text, UINT32_MAX, false, &frequency_hz)) {
-        WSH_SHELL_PRINT_WARN("Invalid frequency: expected an integer (20000..50000 Hz)\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    if (has_frequency && (frequency_hz < BSP_HV_PWM_MIN_HZ || frequency_hz > BSP_HV_PWM_MAX_HZ)) {
-        WSH_SHELL_PRINT_WARN("PWM frequency must be 20000..50000 Hz\n");
+    if (!app_cli_read_optional_decimal(
+            values[OPT_VOLTAGE],
+            "--voltage",
+            APP_HV_MIN_VOLTAGE_V,
+            APP_HV_MAX_VOLTAGE_V,
+            &voltage_v
+        ) ||
+        !app_cli_read_optional_decimal(
+            values[OPT_FREQUENCY],
+            "--frequency",
+            BSP_HV_PWM_MIN_HZ,
+            BSP_HV_PWM_MAX_HZ,
+            &frequency_hz
+        )) {
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     /* Validate all arguments before changing either parameter. */

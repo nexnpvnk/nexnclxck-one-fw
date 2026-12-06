@@ -1,6 +1,6 @@
 /**
  * \file            app_cli_args.h
- * \brief           Shared argument collection policy for application commands
+ * \brief           Shared argument collection and validation for application commands
  */
 
 /* SPDX-License-Identifier: Apache-2.0 */
@@ -8,7 +8,9 @@
 #ifndef APP_CLI_ARGS_H
 #define APP_CLI_ARGS_H
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "wsh_shell_cmd.h"
 
@@ -35,6 +37,15 @@ app_cli_args_result_t app_cli_collect_args(
     void* ctx,
     const char* values[],
     size_t value_count
+);
+
+/* A missing option leaves the destination unchanged and returns true. */
+bool app_cli_read_optional_decimal(
+    const char* text,
+    const char* option,
+    uint32_t minimum,
+    uint32_t maximum,
+    uint32_t* value
 );
 
 #ifdef __cplusplus

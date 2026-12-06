@@ -1,8 +1,8 @@
 #include "app_cli_display.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
-#include "app_cli.h"
 #include "app_cli_args.h"
 #include "app_display.h"
 #include "wsh_shell.h"
@@ -125,22 +125,15 @@ static WSH_SHELL_RET_STATE_t set_handler(
         WSH_SHELL_PRINT_WARN("Specify --brightness, --refresh-rate or --blanking-time; see display set --help\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (brightness_text != NULL && !app_cli_parse_u32(brightness_text, 100U, false, &brightness)) {
-        WSH_SHELL_PRINT_WARN("Invalid brightness: expected an integer (0..100%%)\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    if (refresh_rate_text != NULL &&
-        (!app_cli_parse_u32(refresh_rate_text, APP_DISPLAY_REFRESH_RATE_MAX_HZ, false, &refresh_rate) ||
-         refresh_rate < APP_DISPLAY_REFRESH_RATE_MIN_HZ)) {
-        WSH_SHELL_PRINT_WARN(
-            "Invalid refresh rate: expected an integer (%u..%u Hz)\n",
-            (unsigned)APP_DISPLAY_REFRESH_RATE_MIN_HZ,
-            (unsigned)APP_DISPLAY_REFRESH_RATE_MAX_HZ
-        );
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    if (blanking_time_text != NULL && !app_cli_parse_u32(blanking_time_text, UINT16_MAX, false, &blanking_time)) {
-        WSH_SHELL_PRINT_WARN("Invalid blanking time: expected an integer (0..65535 us)\n");
+    if (!app_cli_read_optional_decimal(brightness_text, "--brightness", 0U, 100U, &brightness) ||
+        !app_cli_read_optional_decimal(
+            refresh_rate_text,
+            "--refresh-rate",
+            APP_DISPLAY_REFRESH_RATE_MIN_HZ,
+            APP_DISPLAY_REFRESH_RATE_MAX_HZ,
+            &refresh_rate
+        ) ||
+        !app_cli_read_optional_decimal(blanking_time_text, "--blanking-time", 0U, UINT16_MAX, &blanking_time)) {
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (!app_display_get_status(&current)) {

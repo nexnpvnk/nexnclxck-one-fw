@@ -1,4 +1,5 @@
 #include <stddef.h>
+#include <stdint.h>
 
 #include "app_cli.h"
 
@@ -151,45 +152,55 @@ app_cli_args_result_t app_cli_collect_args(
     return APP_CLI_ARGS_READY;
 }
 
-bool app_cli_parse_u32(const char* text, uint32_t max, bool allow_hex, uint32_t* value) {
-    if (text == NULL || value == NULL || *text == '\0') {
+/**
+ * \brief           Read an optional decimal argument and report invalid input
+ * \param[in]       text: Argument text, or `NULL` if the option was omitted.
+ * \param[in]       option: Option name reported in diagnostics.
+ * \param[in]       minimum: Smallest permitted value.
+ * \param[in]       maximum: Largest permitted value.
+ * \param[out]      value: Parsed value, left unchanged if omitted or invalid.
+ * \return          `true` if the option is absent or valid, otherwise `false`.
+ */
+bool app_cli_read_optional_decimal(
+    const char* text,
+    const char* option,
+    uint32_t minimum,
+    uint32_t maximum,
+    uint32_t* value
+) {
+    uint32_t parsed = 0U;
+    uint32_t cutoff;
+    uint32_t last_digit;
+    bool too_large = false;
+
+    if (text == NULL) {
+        return true;
+    }
+    if (option == NULL || value == NULL) {
         return false;
     }
+    cutoff = maximum / 10U;
+    last_digit = maximum % 10U;
+    do {
+        uint32_t digit = (uint32_t)(*text - '0');
 
-    uint32_t base = 10U;
-    uint32_t result = 0U;
-
-    if (allow_hex && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
-        text += 2;
-        base = 16U;
-    }
-
-    if (*text == '\0') {
-        return false;
-    }
-
-    while (*text != '\0') {
-        uint32_t digit;
-        char ch = *text++;
-
-        if (ch >= '0' && ch <= '9') {
-            digit = (uint32_t)(ch - '0');
-        } else if (base == 16U && ch >= 'a' && ch <= 'f') {
-            digit = (uint32_t)(ch - 'a') + 10U;
-        } else if (base == 16U && ch >= 'A' && ch <= 'F') {
-            digit = (uint32_t)(ch - 'A') + 10U;
+        if (digit > 9U) {
+            WSH_SHELL_PRINT_WARN("%s: expected an unsigned decimal integer\n", option);
+            return false;
+        }
+        if (too_large || parsed > cutoff || (parsed == cutoff && digit > last_digit)) {
+            /* Keep checking syntax even after the value exceeds the limit. */
+            too_large = true;
         } else {
-            return false;
+            parsed = parsed * 10U + digit;
         }
+        ++text;
+    } while (*text != '\0');
 
-        if (digit >= base || digit > max || result > (max - digit) / base) {
-            return false;
-        }
-
-        result = result * base + digit;
+    if (too_large || parsed < minimum) {
+        WSH_SHELL_PRINT_WARN("%s: expected %lu..%lu\n", option, (unsigned long)minimum, (unsigned long)maximum);
+        return false;
     }
-
-    *value = result;
-
+    *value = parsed;
     return true;
 }

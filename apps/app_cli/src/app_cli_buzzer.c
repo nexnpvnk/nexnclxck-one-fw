@@ -3,7 +3,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "app_cli.h"
 #include "app_cli_args.h"
 #include "app_sound.h"
 #include "bsp_buzzer.h"
@@ -91,8 +90,6 @@ static WSH_SHELL_RET_STATE_t set_handler(
     uint32_t frequency = 0U;
     uint32_t volume = 0U;
     const char* values[OPT_END];
-    const char* frequency_text;
-    const char* volume_text;
     bool has_frequency;
     bool has_volume;
 
@@ -100,28 +97,20 @@ static WSH_SHELL_RET_STATE_t set_handler(
     if (result != APP_CLI_ARGS_READY) {
         return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    frequency_text = values[OPT_FREQUENCY];
-    volume_text = values[OPT_VOLUME];
-    has_frequency = frequency_text != NULL;
-    has_volume = volume_text != NULL;
+    has_frequency = values[OPT_FREQUENCY] != NULL;
+    has_volume = values[OPT_VOLUME] != NULL;
     if (!has_frequency && !has_volume) {
         WSH_SHELL_PRINT_WARN("Specify --frequency or --volume (or both); see buzzer set --help\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (has_frequency && !app_cli_parse_u32(frequency_text, UINT32_MAX, false, &frequency)) {
-        WSH_SHELL_PRINT_WARN("Invalid frequency: expected an integer (100..10000 Hz)\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    if (has_volume && !app_cli_parse_u32(volume_text, UINT32_MAX, false, &volume)) {
-        WSH_SHELL_PRINT_WARN("Invalid volume: expected an integer (0..100%%)\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    if (has_frequency && (frequency < BSP_BUZZER_FREQ_MIN_HZ || frequency > BSP_BUZZER_FREQ_MAX_HZ)) {
-        WSH_SHELL_PRINT_WARN("Frequency must be 100..10000 Hz\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    if (has_volume && volume > BSP_BUZZER_VOLUME_MAX_PERCENT) {
-        WSH_SHELL_PRINT_WARN("Volume must be 0..100%%\n");
+    if (!app_cli_read_optional_decimal(
+            values[OPT_FREQUENCY],
+            "--frequency",
+            BSP_BUZZER_FREQ_MIN_HZ,
+            BSP_BUZZER_FREQ_MAX_HZ,
+            &frequency
+        ) ||
+        !app_cli_read_optional_decimal(values[OPT_VOLUME], "--volume", 0U, BSP_BUZZER_VOLUME_MAX_PERCENT, &volume)) {
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     /* All arguments are valid before manual control takes ownership. */

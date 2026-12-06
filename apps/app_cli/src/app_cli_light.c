@@ -1,9 +1,9 @@
 #include "app_cli_light.h"
 
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
-#include "app_cli.h"
 #include "app_cli_args.h"
 #include "app_light.h"
 #include "wsh_shell.h"
@@ -56,12 +56,36 @@ static bool parse_effect(const char* text, ledfx_effect_t* effect) {
     return false;
 }
 
-static bool parse_color(const char* text, ledfx_rgb_t* color) {
-    uint32_t rgb;
-    if (strlen(text) != 8U ||
-        text[0] != '0' ||
-        (text[1] != 'x' && text[1] != 'X') ||
-        !app_cli_parse_u32(text, 0xFFFFFFU, true, &rgb)) {
+/**
+ * \brief           Parse a color written as exactly six hexadecimal digits after `0x` or `0X`
+ * \param[in]       text: Non-null option value.
+ * \param[out]      color: Destination, written only on success.
+ * \return          `true` for a valid color, otherwise `false`.
+ */
+static bool prv_parse_color(const char* text, ledfx_rgb_t* color) {
+    uint32_t rgb = 0U;
+
+    if (text[0] != '0' || (text[1] != 'x' && text[1] != 'X')) {
+        return false;
+    }
+
+    for (size_t idx = 2U; idx < 8U; ++idx) {
+        uint32_t digit;
+        char character = text[idx];
+
+        if (character >= '0' && character <= '9') {
+            digit = (uint32_t)(character - '0');
+        } else if (character >= 'a' && character <= 'f') {
+            digit = (uint32_t)(character - 'a') + 10U;
+        } else if (character >= 'A' && character <= 'F') {
+            digit = (uint32_t)(character - 'A') + 10U;
+        } else {
+            return false;
+        }
+        rgb = (rgb << 4U) | digit;
+    }
+
+    if (text[8] != '\0') {
         return false;
     }
     *color = (ledfx_rgb_t){
@@ -188,28 +212,25 @@ static WSH_SHELL_RET_STATE_t set_handler(
         WSH_SHELL_PRINT_WARN("Invalid effect: use static, breath, rainbow, fade, flicker or comet\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (values[OPT_PRIMARY] != NULL && !parse_color(values[OPT_PRIMARY], &desired.primary)) {
+    if (values[OPT_PRIMARY] != NULL && !prv_parse_color(values[OPT_PRIMARY], &desired.primary)) {
         WSH_SHELL_PRINT_WARN("Invalid primary color: expected 0xRRGGBB\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (values[OPT_SECONDARY] != NULL && !parse_color(values[OPT_SECONDARY], &desired.secondary)) {
+    if (values[OPT_SECONDARY] != NULL && !prv_parse_color(values[OPT_SECONDARY], &desired.secondary)) {
         WSH_SHELL_PRINT_WARN("Invalid secondary color: expected 0xRRGGBB\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (values[OPT_SPEED] != NULL) {
-        if (!app_cli_parse_u32(values[OPT_SPEED], UINT8_MAX, false, &value)) {
-            WSH_SHELL_PRINT_WARN("Invalid speed: expected an integer (0..255)\n");
-            return WSH_SHELL_RET_STATE_ERR_PARAM;
-        }
-        desired.speed = (uint8_t)value;
+    value = desired.speed;
+    if (!app_cli_read_optional_decimal(values[OPT_SPEED], "--speed", 0U, UINT8_MAX, &value)) {
+        return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (values[OPT_BRIGHTNESS] != NULL) {
-        if (!app_cli_parse_u32(values[OPT_BRIGHTNESS], UINT8_MAX, false, &value)) {
-            WSH_SHELL_PRINT_WARN("Invalid brightness: expected an integer (0..255)\n");
-            return WSH_SHELL_RET_STATE_ERR_PARAM;
-        }
-        desired.brightness = (uint8_t)value;
+    desired.speed = (uint8_t)value;
+
+    value = desired.brightness;
+    if (!app_cli_read_optional_decimal(values[OPT_BRIGHTNESS], "--brightness", 0U, UINT8_MAX, &value)) {
+        return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
+    desired.brightness = (uint8_t)value;
 
     /* All values are validated. These foreground-only setters cannot fail
      * after successful status read; rendering resumes after the command. */
