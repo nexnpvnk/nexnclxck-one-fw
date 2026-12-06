@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "bsp_console.h"
+#include "bsp_uart.h"
 #include "wsh_shell.h"
 
 #define SHELL_DEVICE_NAME "nexnclxck"
@@ -61,10 +61,10 @@ void shell_process(void) {
     uint8_t data[32];
     int len;
 
-    bsp_console_process();
+    bsp_uart_process();
 
     /* Bound each foreground turn so transport deadlines/completions progress. */
-    if ((len = bsp_console_read(data, sizeof(data))) > 0) {
+    if ((len = bsp_uart_read(data, sizeof(data))) > 0) {
         for (int i = 0; i < len; ++i) {
             if (data[i] == WSH_SHELL_SYM_CANCEL && cancel_handler != NULL) {
                 cancel_handler();

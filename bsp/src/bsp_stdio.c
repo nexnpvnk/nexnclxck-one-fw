@@ -1,4 +1,4 @@
-#include "bsp_console.h"
+#include "bsp_uart.h"
 
 int _write(int file, char* ptr, int len) {
     (void)file;
@@ -21,7 +21,7 @@ int _write(int file, char* ptr, int len) {
         if (pos > start) {
             int size = pos - start;
 
-            if (bsp_console_write(ptr + start, (size_t)size) != size) {
+            if (bsp_uart_write(ptr + start, (size_t)size) != size) {
                 return start > 0 ? start : -1;
             }
 
@@ -32,7 +32,7 @@ int _write(int file, char* ptr, int len) {
             const char* eol = last_cr ? "\n" : "\r\n";
             size_t size = last_cr ? 1U : 2U;
 
-            if (bsp_console_write(eol, size) != (int)size) {
+            if (bsp_uart_write(eol, size) != (int)size) {
                 return pos > 0 ? pos : -1;
             }
 

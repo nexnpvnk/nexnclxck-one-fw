@@ -1,5 +1,5 @@
 #include "stm32f0xx_it.h"
-#include "bsp_console.h"
+#include "bsp_uart.h"
 #include "bsp_hv.h"
 #include "bsp_i2c.h"
 #include "bsp_nixie.h"
@@ -32,7 +32,7 @@ void DMA1_Channel2_3_IRQHandler(void) {
 }
 
 void DMA1_Channel4_5_IRQHandler(void) {
-    bsp_console_dma_irq();
+    bsp_uart_dma_irq();
 }
 
 void ADC1_COMP_IRQHandler(void) {
@@ -48,7 +48,7 @@ void I2C1_IRQHandler(void) {
 }
 
 void USART1_IRQHandler(void) {
-    bsp_console_uart_irq();
+    bsp_uart_irq();
 }
 
 void TIM1_CC_IRQHandler(void) {

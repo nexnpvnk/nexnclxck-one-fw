@@ -28,7 +28,7 @@ enum {
 };
 
 void bsp_rtc_hw_init(void);
-void bsp_console_hw_init(void);
+void bsp_uart_hw_init(void);
 void bsp_i2c_hw_init(void);
 void bsp_buzzer_hw_init(void);
 void bsp_ws2812_hw_init(void);

@@ -7,7 +7,7 @@ add_library(bsp OBJECT)
 
 target_sources(bsp
     PRIVATE
-        src/bsp_console.c
+        src/bsp_uart.c
         src/bsp_stdio.c
         src/bsp_i2c.c
         src/bsp_time.c

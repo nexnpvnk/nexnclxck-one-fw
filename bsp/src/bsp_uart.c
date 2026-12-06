@@ -1,24 +1,24 @@
-#include "bsp_console.h"
+#include "bsp_uart.h"
 #include <limits.h>
 #include "bsp_hw.h"
 #include "bsp_time.h"
 #include "lwrb/lwrb.h"
 #include "stm32f0xx.h"
 
-#define BSP_CONSOLE_TX_BUFFER_SIZE     64U
-#define BSP_CONSOLE_TX_TIMEOUT_MS      100U
-#define BSP_CONSOLE_RX_BUFFER_SIZE     64U
-#define BSP_CONSOLE_RX_DMA_BUFFER_SIZE 16U
-#define BSP_CONSOLE_BAUDRATE           1500000U
-#define TX_DMA_FLAGS                   (DMA_ISR_TCIF4 | DMA_ISR_HTIF4 | DMA_ISR_TEIF4)
-#define RX_DMA_FLAGS                   (DMA_ISR_TCIF5 | DMA_ISR_HTIF5 | DMA_ISR_TEIF5)
-#define UART_RX_ERRORS                 (USART_ISR_ORE | USART_ISR_NE | USART_ISR_FE | USART_ISR_PE)
+#define BSP_UART_TX_BUFFER_SIZE     64U
+#define BSP_UART_TX_TIMEOUT_MS      100U
+#define BSP_UART_RX_BUFFER_SIZE     64U
+#define BSP_UART_RX_DMA_BUFFER_SIZE 16U
+#define BSP_UART_BAUDRATE           1500000U
+#define TX_DMA_FLAGS                (DMA_ISR_TCIF4 | DMA_ISR_HTIF4 | DMA_ISR_TEIF4)
+#define RX_DMA_FLAGS                (DMA_ISR_TCIF5 | DMA_ISR_HTIF5 | DMA_ISR_TEIF5)
+#define UART_RX_ERRORS              (USART_ISR_ORE | USART_ISR_NE | USART_ISR_FE | USART_ISR_PE)
 
 static lwrb_t tx_rb;
-static uint8_t tx_buffer[BSP_CONSOLE_TX_BUFFER_SIZE];
+static uint8_t tx_buffer[BSP_UART_TX_BUFFER_SIZE];
 static lwrb_t rx_rb;
-static uint8_t rx_buffer[BSP_CONSOLE_RX_BUFFER_SIZE];
-static uint8_t rx_dma_buffer[BSP_CONSOLE_RX_DMA_BUFFER_SIZE];
+static uint8_t rx_buffer[BSP_UART_RX_BUFFER_SIZE];
+static uint8_t rx_dma_buffer[BSP_UART_RX_DMA_BUFFER_SIZE];
 
 static volatile lwrb_sz_t tx_dma_len;
 static volatile bool tx_dma_active;
@@ -104,7 +104,7 @@ static void rx_start(void) {
     rx_dma_pos = 0U;
     DMA1_Channel5->CPAR = (uint32_t)&USART1->RDR;
     DMA1_Channel5->CMAR = (uint32_t)rx_dma_buffer;
-    DMA1_Channel5->CNDTR = BSP_CONSOLE_RX_DMA_BUFFER_SIZE;
+    DMA1_Channel5->CNDTR = BSP_UART_RX_DMA_BUFFER_SIZE;
     DMA1_Channel5->CCR = DMA_CCR_MINC | DMA_CCR_CIRC | DMA_CCR_PL_1 | DMA_CCR_HTIE | DMA_CCR_TCIE | DMA_CCR_TEIE;
     rx_restart_pending = false;
     __DMB();
@@ -130,8 +130,8 @@ static void rx_service(void) {
         USART1->ICR = USART_ICR_ORECF | USART_ICR_NCF | USART_ICR_FECF | USART_ICR_PECF;
         return;
     }
-    uint16_t pos = (uint16_t)(BSP_CONSOLE_RX_DMA_BUFFER_SIZE - remaining);
-    if (pos == BSP_CONSOLE_RX_DMA_BUFFER_SIZE) {
+    uint16_t pos = (uint16_t)(BSP_UART_RX_DMA_BUFFER_SIZE - remaining);
+    if (pos == BSP_UART_RX_DMA_BUFFER_SIZE) {
         pos = 0U;
     }
     /* CNDTR may reload before TC becomes visible. Leave the wrap for that IRQ. */
@@ -141,7 +141,7 @@ static void rx_service(void) {
     DMA1->IFCR = flags & (DMA_ISR_HTIF5 | DMA_ISR_TCIF5);
     __DMB();
     if ((flags & DMA_ISR_TCIF5) != 0U || pos < rx_dma_pos) {
-        rx_write(&rx_dma_buffer[rx_dma_pos], BSP_CONSOLE_RX_DMA_BUFFER_SIZE - rx_dma_pos);
+        rx_write(&rx_dma_buffer[rx_dma_pos], BSP_UART_RX_DMA_BUFFER_SIZE - rx_dma_pos);
         rx_write(rx_dma_buffer, pos);
     } else if (pos > rx_dma_pos) {
         rx_write(&rx_dma_buffer[rx_dma_pos], pos - rx_dma_pos);
@@ -149,7 +149,7 @@ static void rx_service(void) {
     rx_dma_pos = pos;
 }
 
-bool bsp_console_init(void) {
+bool bsp_uart_init(void) {
     if (initialized) {
         return true;
     }
@@ -169,7 +169,7 @@ bool bsp_console_init(void) {
     return true;
 }
 
-void bsp_console_process(void) {
+void bsp_uart_process(void) {
     if (!initialized) {
         return;
     }
@@ -184,7 +184,7 @@ void bsp_console_process(void) {
     unlock(primask);
 }
 
-int bsp_console_read(void* data, size_t len) {
+int bsp_uart_read(void* data, size_t len) {
     if (!initialized || data == NULL) {
         return -1;
     }
@@ -194,7 +194,7 @@ int bsp_console_read(void* data, size_t len) {
     return (int)lwrb_read(&rx_rb, data, (lwrb_sz_t)len);
 }
 
-int bsp_console_write(const void* data, size_t len) {
+int bsp_uart_write(const void* data, size_t len) {
     if (!initialized || data == NULL || len > INT_MAX) {
         return -1;
     }
@@ -218,13 +218,13 @@ int bsp_console_write(const void* data, size_t len) {
         }
 
         /* The main loop cannot service recovery while blocked in write. */
-        bsp_console_process();
+        bsp_uart_process();
         if (queued == len && !tx_dma_active && lwrb_get_full(&tx_rb) == 0U) {
             return (int)len; /* tx_finish runs only after USART TC. */
         }
 
         /* Bound a stalled transfer, not the total duration of a long message. */
-        if ((uint32_t)(bsp_time_ms() - last_progress) >= BSP_CONSOLE_TX_TIMEOUT_MS) {
+        if ((uint32_t)(bsp_time_ms() - last_progress) >= BSP_UART_TX_TIMEOUT_MS) {
             uint32_t primask = lock();
             USART1->CR3 &= ~USART_CR3_DMAT;
             USART1->CR1 &= ~USART_CR1_TCIE;
@@ -242,7 +242,7 @@ int bsp_console_write(const void* data, size_t len) {
     }
 }
 
-void bsp_console_dma_irq(void) {
+void bsp_uart_dma_irq(void) {
     if (!initialized) {
         return;
     }
@@ -272,7 +272,7 @@ void bsp_console_dma_irq(void) {
     }
 }
 
-void bsp_console_uart_irq(void) {
+void bsp_uart_irq(void) {
     if (!initialized) {
         return;
     }
@@ -285,7 +285,7 @@ void bsp_console_uart_irq(void) {
     }
 }
 
-void bsp_console_hw_init(void) {
+void bsp_uart_hw_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_USART1EN;
     (void)RCC->APB2ENR;
     GPIOA->MODER =
@@ -299,7 +299,7 @@ void bsp_console_hw_init(void) {
     USART1->CR1 = 0U;
     USART1->CR2 = 0U;
     USART1->CR3 = 0U;
-    USART1->BRR = (SystemCoreClock + BSP_CONSOLE_BAUDRATE / 2U) / BSP_CONSOLE_BAUDRATE;
+    USART1->BRR = (SystemCoreClock + BSP_UART_BAUDRATE / 2U) / BSP_UART_BAUDRATE;
     USART1->ICR = USART_ICR_TCCF | USART_ICR_IDLECF | USART_ICR_ORECF | USART_ICR_NCF | USART_ICR_FECF | USART_ICR_PECF;
     USART1->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE;
     uint32_t start = bsp_time_ms();

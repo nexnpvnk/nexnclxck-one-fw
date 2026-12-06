@@ -122,7 +122,7 @@ void bsp_board_init(void) {
     gpio_init();
     dma_init();
     bsp_rtc_hw_init();
-    bsp_console_hw_init();
+    bsp_uart_hw_init();
     bsp_i2c_hw_init();
     bsp_buzzer_hw_init();
     bsp_ws2812_hw_init();

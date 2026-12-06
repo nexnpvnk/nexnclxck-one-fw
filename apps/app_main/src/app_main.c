@@ -11,9 +11,9 @@
 #include "app_ui.h"
 
 #include "bsp_buzzer.h"
-#include "bsp_console.h"
 #include "bsp_i2c.h"
 #include "bsp_time.h"
+#include "bsp_uart.h"
 
 #include "shell.h"
 #include "ulog.h"
@@ -57,7 +57,7 @@ static bool logger_init(void) {
 
 void app_main(void) {
     /* Bring up diagnostics before optional peripherals. */
-    if (!bsp_console_init()) {
+    if (!bsp_uart_init()) {
         while (1) {}
     }
 
