@@ -3,7 +3,8 @@
     url = https://github.com/MaJerle/lwrb.git
 [submodule "components/wsh-shell"]
     path = components/wsh-shell
-    url = https://github.com/whoosh-bike/wsh-shell.git
+    url = https://github.com/nexnpvnk/wsh-shell.git
+    branch = custom
 [submodule "components/bme280"]
     path = components/bme280
     url = https://github.com/boschsensortec/BME280_SensorAPI.git

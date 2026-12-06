@@ -170,6 +170,13 @@ typedef enum { WSH_SHELL_CMD_GROUP_LIST } WSH_SHELL_CMD_GROUP_t;
         fflush(stdout);             \
     } while (0)
 
+#define WSH_SHELL_VPRINT_TAGGED(_tag_, _format_, _args_) \
+    do {                                               \
+        fputs((_tag_), stdout);                        \
+        vprintf((_format_), (_args_));                 \
+        fflush(stdout);                                \
+    } while (0)
+
 /*
  * ─────────────────────────────────────────────
  * General buffer and length settings
