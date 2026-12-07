@@ -10,10 +10,20 @@
 #include <stddef.h>
 #include <string.h>
 
-#define APP_UI_TIME_MS                 40000U
-#define APP_UI_INFO_MS                 5000U
-#define APP_UI_MANUAL_MS               10000U
-#define APP_UI_POLL_MS                 20U
+#define APP_UI_TIME_MS             40000U
+#define APP_UI_INFO_MS             5000U
+#define APP_UI_MANUAL_MS           10000U
+#define APP_UI_POLL_MS             20U
+
+#define APP_UI_CATHODE_INTERVAL_MS 300000U
+#define APP_UI_CATHODE_POLL_MS     10U
+#define APP_UI_CATHODE_DIGITS      10U
+#define APP_UI_CATHODE_STEP_MS     250U
+
+_Static_assert(
+    (APP_UI_CATHODE_DIGITS + 1U) * APP_UI_CATHODE_STEP_MS <= APP_UI_TIME_MS,
+    "Cathode exercise must fit the time screen"
+);
 
 #define APP_UI_SETTING_TIMEOUT_MS      10000U
 #define APP_UI_SETTING_REPEAT_DELAY_MS 400U
@@ -90,6 +100,25 @@ static int8_t adjustment_direction;
 static uint32_t setting_activity_ms;
 static uint32_t setting_hold_started_ms;
 static uint32_t setting_last_step_ms;
+
+static struct {
+    uint32_t last_start_ms;
+    uint32_t step_started_ms;
+    uint16_t dot_elements;
+    uint8_t next_step; /* Zero while idle. */
+    bool requested;
+    bool frame_present; /* An exercise frame is still the accepted content. */
+} cathode_exercise;
+
+/**
+ * \brief           Cancel the current exercise and restart the automatic interval
+ * \param[in]       now: Monotonic time in milliseconds.
+ */
+static void prv_defer_cathode_exercise(uint32_t now) {
+    cathode_exercise.last_start_ms = now;
+    cathode_exercise.next_step = 0U;
+    cathode_exercise.requested = false;
+}
 
 static nixie_status_t prv_report(nixie_issue_t* issue, nixie_status_t status, uint8_t element) {
     if (issue != NULL) {
@@ -173,6 +202,16 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
     (void)app_light_set_preview(APP_LIGHT_PREVIEW_NONE);
     screen_started_ms = bsp_time_ms();
     last_poll_ms = screen_started_ms - APP_UI_POLL_MS;
+    prv_defer_cathode_exercise(screen_started_ms);
+    cathode_exercise.dot_elements = 0U;
+    cathode_exercise.frame_present = false;
+    for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
+        uint8_t element_idx = layout->digits[idx];
+
+        if ((prv_available_symbols(board->elements[element_idx].tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U) {
+            cathode_exercise.dot_elements |= (uint16_t)(1U << element_idx);
+        }
+    }
     initialized = true;
     return NIXIE_OK;
 }
@@ -374,6 +413,10 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     uint32_t now = bsp_time_ms();
     switch (event) {
         case APP_UI_EVENT_PRESS:
+            if (cathode_exercise.requested || cathode_exercise.next_step != 0U) {
+                prv_defer_cathode_exercise(now);
+                last_poll_ms = now - APP_UI_POLL_MS;
+            }
             if (setting != SETTING_NONE) {
                 setting_activity_ms = now;
             }
@@ -517,22 +560,141 @@ static bool prv_render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, 
     return true;
 }
 
+/**
+ * \brief           Replace any maintenance frame with ordinary UI content
+ * \param[in]       frame: Logical display content.
+ */
+static void prv_present_view(const app_display_frame_t* frame) {
+    nixie_status_t result = app_display_present(frame);
+
+    if (result == NIXIE_OK || result == NIXIE_NOT_READY) {
+        cathode_exercise.frame_present = false;
+    }
+}
+
+/**
+ * \brief           Erase a maintenance frame when the regular view is unavailable
+ */
+static void prv_clear_cathode_frame(void) {
+    if (cathode_exercise.frame_present) {
+        app_display_frame_t frame = {.element_count = board->element_count};
+
+        memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
+        prv_present_view(&frame);
+    }
+}
+
+/**
+ * \brief           Check whether the display can exercise cathodes using its current settings
+ * \return          `true` while the display is running at nonzero brightness.
+ */
+static bool prv_cathode_exercise_ready(void) {
+    app_display_status_t status;
+
+    return app_display_get_status(&status) && status.running && status.brightness_pm != 0U;
+}
+
+/**
+ * \brief           Request one cathode exercise cycle from the foreground
+ * \return          `NIXIE_OK` if queued, `NIXIE_BUSY` if the UI is occupied,
+ *                  or `NIXIE_NOT_READY` if the display cannot light the digits.
+ */
+nixie_status_t app_ui_request_cathode_exercise(void) {
+    if (!initialized || !prv_cathode_exercise_ready()) {
+        return NIXIE_NOT_READY;
+    }
+    if (cathode_exercise.requested ||
+        cathode_exercise.frame_present ||
+        manual ||
+        setting != SETTING_NONE ||
+        fn_short_pending) {
+        return NIXIE_BUSY;
+    }
+    cathode_exercise.requested = true;
+    return NIXIE_OK;
+}
+
+/**
+ * \brief           Start or advance the cathode exercise using the normal display publication path
+ * \param[in]       now: Monotonic time in milliseconds.
+ * \return          `true` while the exercise owns the display.
+ */
+static bool prv_run_cathode_exercise(uint32_t now) {
+    app_display_frame_t frame;
+    nixie_status_t result;
+    uint8_t step = cathode_exercise.next_step;
+    uint8_t step_count = APP_UI_CATHODE_DIGITS + (cathode_exercise.dot_elements != 0U);
+
+    if (step == 0U &&
+        !cathode_exercise.requested &&
+        (cathode_exercise.frame_present ||
+         manual ||
+         fn_short_pending ||
+         screen != SCREEN_TIME ||
+         now - cathode_exercise.last_start_ms < APP_UI_CATHODE_INTERVAL_MS ||
+         now - screen_started_ms > APP_UI_TIME_MS - step_count * APP_UI_CATHODE_STEP_MS)) {
+        return false;
+    }
+    if (!prv_cathode_exercise_ready()) {
+        prv_defer_cathode_exercise(now);
+        return false;
+    }
+    if (step != 0U && now - cathode_exercise.step_started_ms < APP_UI_CATHODE_STEP_MS) {
+        return true;
+    }
+    if (step == step_count) {
+        cathode_exercise.next_step = 0U;
+        return false;
+    }
+
+    frame = (app_display_frame_t){.element_count = board->element_count};
+    memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
+    if (step == APP_UI_CATHODE_DIGITS) {
+        frame.dot_elements = cathode_exercise.dot_elements;
+    } else {
+        for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
+            frame.symbols[layout->digits[idx]] = step;
+        }
+    }
+    result = app_display_present(&frame);
+    if (result == NIXIE_BUSY) {
+        /* The frame has not been accepted yet. Retry this step at the next poll. */
+        return true;
+    }
+    if (result != NIXIE_OK) {
+        prv_defer_cathode_exercise(now);
+        return false;
+    }
+    cathode_exercise.requested = false;
+    if (step == 0U) {
+        cathode_exercise.last_start_ms = now;
+    }
+    cathode_exercise.step_started_ms = now;
+    cathode_exercise.next_step = step + 1U;
+    cathode_exercise.frame_present = true;
+    return true;
+}
+
 static void prv_show_setting(void) {
     uint8_t value;
     if (!prv_read_setting_value(setting, &value)) {
+        prv_clear_cathode_frame();
         return;
     }
     app_display_frame_t frame = {.element_count = board->element_count};
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
     frame.symbols[layout->digits[0]] = (uint8_t)setting;
     (void)prv_put_unsigned(frame.symbols, value, layout->digit_count);
-    (void)app_display_present(&frame);
+    prv_present_view(&frame);
 }
 
 static void prv_update_view(uint32_t now, bool can_render) {
     app_clock_datetime_t datetime;
     bool time_valid;
     if (!prv_read_clock(&datetime, &time_valid)) {
+        if (can_render) {
+            prv_clear_cathode_frame();
+        }
         return;
     }
     bool date_valid = time_valid && app_clock_datetime_is_valid(&datetime);
@@ -603,14 +765,22 @@ static void prv_update_view(uint32_t now, bool can_render) {
         frame.dot_elements = 0U;
         frame.blink_elements = prv_render_time(frame.symbols, &datetime, time_valid);
     }
-    (void)app_display_present(&frame);
+    prv_present_view(&frame);
 }
 
 void app_ui_process(bool can_render) {
+    uint32_t now;
+    uint32_t poll_ms;
+
     if (!initialized) {
         return;
     }
-    uint32_t now = bsp_time_ms();
+    now = bsp_time_ms();
+    if (!can_render) {
+        prv_defer_cathode_exercise(now);
+        /* While the scan is stopped, replace the active plan before HV returns. */
+        prv_clear_cathode_frame();
+    }
     if (setting != SETTING_NONE) {
         prv_repeat_adjustment(now);
         if ((uint32_t)(now - setting_activity_ms) >= APP_UI_SETTING_TIMEOUT_MS) {
@@ -625,7 +795,9 @@ void app_ui_process(bool can_render) {
         screen_started_ms = now;
         last_poll_ms = now - APP_UI_POLL_MS;
     }
-    if ((uint32_t)(now - last_poll_ms) < APP_UI_POLL_MS) {
+    /* Poll the active cycle at a cadence that divides the 250 ms step evenly. */
+    poll_ms = cathode_exercise.next_step != 0U ? APP_UI_CATHODE_POLL_MS : APP_UI_POLL_MS;
+    if ((uint32_t)(now - last_poll_ms) < poll_ms) {
         return;
     }
     last_poll_ms = now;
@@ -633,6 +805,9 @@ void app_ui_process(bool can_render) {
         if (can_render) {
             prv_show_setting();
         }
+        return;
+    }
+    if (can_render && prv_run_cathode_exercise(now)) {
         return;
     }
     prv_update_view(now, can_render);

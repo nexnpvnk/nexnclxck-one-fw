@@ -25,6 +25,7 @@ target_link_libraries(app_cli
         app_sound
         app_hv
         app_display
+        app_ui
         app_light
         bsp
 )

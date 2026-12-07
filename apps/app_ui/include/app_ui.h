@@ -21,9 +21,11 @@ typedef enum {
  * upper-board profile. A failed initialization disables UI; issue may be NULL. */
 nixie_status_t app_ui_init(nixie_issue_t* issue);
 /* Foreground-only. can_render is the illumination state from app_display_process().
- * False suppresses publication, preserving UI state and input handling. UI owns
- * display content; a transient RTC read failure retains the accepted frame. */
+ * False suppresses normal rendering and clears any interrupted exercise frame.
+ * A transient RTC read failure retains ordinary accepted content. */
 void app_ui_process(bool can_render);
+/* Foreground-only. Queue one pass through the digits and any internal commas. */
+nixie_status_t app_ui_request_cathode_exercise(void);
 /* Foreground-only. Input reports PRESS, optionally one LONG_PRESS, then RELEASE.
  * UI chooses the action and sound. Events are handled even when rendering is
  * unavailable; invalid keys/events and calls before initialization are ignored.

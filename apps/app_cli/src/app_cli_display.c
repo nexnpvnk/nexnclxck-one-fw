@@ -5,6 +5,7 @@
 
 #include "app_cli_args.h"
 #include "app_display.h"
+#include "app_ui.h"
 #include "wsh_shell.h"
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_BRIGHTNESS, OPT_REFRESH_RATE, OPT_BLANKING_TIME, OPT_END };
@@ -39,6 +40,12 @@ static const WshShellOption_t set_opts[] = {
          "--blanking-time",
          "Anode blanking in us (0..65535; must be shorter than the slot)"
      )},
+    {OPT_END, WSH_SHELL_OPT_END()},
+};
+
+static const WshShellOption_t exercise_opts[] = {
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Start a cathode exercise cycle")},
+    {OPT_HELP, WSH_SHELL_OPT_HELP()},
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
@@ -173,7 +180,48 @@ static const WshShellCmd_t set_cmd = {
     .Handler = prv_set_handler,
 };
 
-static const WshShellCmd_t* const subcommands[] = {&set_cmd};
+/**
+ * \brief           Request one cathode exercise cycle
+ * \param[in]       cmd: Command descriptor.
+ * \param[in]       argc: Argument count.
+ * \param[in]       argv: Argument vector.
+ * \param[in]       ctx: Shell context.
+ * \return          Shell command result.
+ */
+static WSH_SHELL_RET_STATE_t prv_exercise_handler(
+    const WshShellCmd_t* cmd,
+    WshShell_Size_t argc,
+    const WshShell_Char_t* argv[],
+    void* ctx
+) {
+    app_cli_args_result_t args_result = app_cli_collect_args(cmd, argc, argv, ctx, NULL, 0U);
+
+    if (args_result != APP_CLI_ARGS_READY) {
+        return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
+    }
+    switch (app_ui_request_cathode_exercise()) {
+        case NIXIE_OK:
+            WSH_SHELL_PRINT_INFO("Cathode exercise requested\n");
+            return WSH_SHELL_RET_STATE_SUCCESS;
+        case NIXIE_BUSY:
+            WSH_SHELL_PRINT_WARN("Cathode exercise or manual display control already active\n");
+            return WSH_SHELL_RET_STATE_WARNING;
+        default:
+            WSH_SHELL_PRINT_WARN("Cathode exercise requires an active display at nonzero brightness\n");
+            return WSH_SHELL_RET_STATE_WARNING;
+    }
+}
+
+static const WshShellCmd_t exercise_cmd = {
+    .Groups = WSH_SHELL_CMD_GROUP_USER,
+    .Name = "exercise",
+    .Descr = "Run cathode exercise once",
+    .Options = exercise_opts,
+    .OptNum = WSH_SHELL_ARR_LEN(exercise_opts),
+    .Handler = prv_exercise_handler,
+};
+
+static const WshShellCmd_t* const subcommands[] = {&set_cmd, &exercise_cmd};
 
 const WshShellCmd_t app_cli_display_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
