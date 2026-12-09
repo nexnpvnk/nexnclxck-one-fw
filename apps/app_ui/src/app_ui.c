@@ -86,6 +86,12 @@ typedef enum {
     SETTING_COUNT,
 } setting_id_t;
 
+typedef enum {
+    LIGHT_SETTING_READ,
+    LIGHT_SETTING_PREVIEW,
+    LIGHT_SETTING_APPLY,
+} light_setting_action_t;
+
 typedef struct {
     uint16_t minimum;
     uint16_t maximum;
@@ -277,7 +283,7 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
     manual = false;
     memset(&menu, 0, sizeof(menu));
     pending_menu_keys = 0U;
-    (void)app_light_set_preview(APP_LIGHT_PREVIEW_NONE);
+    app_light_set_preview(NULL, 0U);
     screen_started_ms = bsp_time_ms();
     last_poll_ms = screen_started_ms - APP_UI_POLL_MS;
     prv_defer_cathode_exercise(screen_started_ms);
@@ -364,7 +370,7 @@ static void prv_menu_close(uint32_t now) {
     menu.direction = 0;
     menu.saving = false;
     pending_menu_keys = 0U;
-    (void)app_light_set_preview(APP_LIGHT_PREVIEW_NONE);
+    app_light_set_preview(NULL, 0U);
     app_ui_effect_reset();
     screen = SCREEN_TIME;
     manual = false;
@@ -390,88 +396,87 @@ static bool prv_menu_is_calendar(void) {
 }
 
 /**
- * \brief           Determine which color slot a lighting item edits
- * \param[in]       id: Setting ID in the lighting group
- * \return          The edited color slot, or no color preview
- */
-static app_light_preview_t prv_light_color_slot(setting_id_t id) {
-    if (id == SETTING_LIGHT_PRIMARY || (id >= SETTING_LIGHT_PRIMARY_RED && id <= SETTING_LIGHT_PRIMARY_BLUE)) {
-        return APP_LIGHT_PREVIEW_PRIMARY;
-    }
-    if (id == SETTING_LIGHT_SECONDARY || id >= SETTING_LIGHT_SECONDARY_RED) {
-        return APP_LIGHT_PREVIEW_SECONDARY;
-    }
-    return APP_LIGHT_PREVIEW_NONE;
-}
-
-/**
- * \brief           Read or commit a lighting setting without changing other channels
+ * \brief           Read, preview or apply the selected lighting setting
  * \param[in]       id: Lighting setting
- * \param[in,out]   value: Draft value to read or commit
- * \param[in]       write: True to commit the draft
+ * \param[in,out]   value: Value read from the configuration or supplied by the editor
+ * \param[in]       action: Operation on the selected setting
  * \return          Whether the lighting operation succeeded
  */
-static bool prv_access_light(setting_id_t id, uint16_t* value, bool write) {
+static bool prv_access_light(setting_id_t id, uint16_t* value, light_setting_action_t action) {
     app_light_status_t status;
-    app_light_preview_t slot;
-    ledfx_rgb_t* color;
 
     if (!app_light_get_status(&status)) {
         return false;
     }
     switch (id) {
         case SETTING_LIGHT_EFFECT:
-            if (write) {
-                return app_light_set_effect((ledfx_effect_t)*value);
+            if (action == LIGHT_SETTING_READ) {
+                *value = (uint16_t)status.effect;
+                return true;
             }
-            *value = (uint16_t)status.effect;
-            return true;
-        case SETTING_LIGHT_BRIGHTNESS:
-            if (write) {
-                return app_light_set_brightness((uint8_t)*value);
+            status.effect = (ledfx_effect_t)*value;
+            if (action == LIGHT_SETTING_APPLY) {
+                return app_light_set_effect(status.effect);
             }
-            *value = status.brightness;
-            return true;
-        case SETTING_LIGHT_SPEED:
-            if (write) {
-                return app_light_set_speed((uint8_t)*value);
-            }
-            *value = status.speed;
-            return true;
-        default:
             break;
-    }
+        case SETTING_LIGHT_BRIGHTNESS:
+        case SETTING_LIGHT_SPEED: {
+            bool speed = id == SETTING_LIGHT_SPEED;
+            uint8_t* field = speed ? &status.speed : &status.brightness;
 
-    slot = prv_light_color_slot(id);
-    color = slot == APP_LIGHT_PREVIEW_PRIMARY ? &status.primary : &status.secondary;
-    if (id == SETTING_LIGHT_PRIMARY || id == SETTING_LIGHT_SECONDARY) {
-        if (!write) {
-            /* Zero represents a custom RGB color outside the preset palette. */
-            *value = 0U;
-            for (size_t idx = 0U; idx < APP_UI_LIGHT_COLOR_COUNT; ++idx) {
-                const ledfx_rgb_t* preset = &light_palette[idx];
-
-                if (preset->r == color->r && preset->g == color->g && preset->b == color->b) {
-                    *value = (uint16_t)(idx + 1U);
-                    break;
-                }
+            if (action == LIGHT_SETTING_READ) {
+                *value = *field;
+                return true;
             }
-            return true;
+            *field = (uint8_t)*value;
+            if (action == LIGHT_SETTING_APPLY) {
+                return speed ? app_light_set_speed(*field) : app_light_set_brightness(*field);
+            }
+            break;
         }
-        *color = light_palette[*value - 1U];
-    } else {
-        setting_id_t first =
-            slot == APP_LIGHT_PREVIEW_PRIMARY ? SETTING_LIGHT_PRIMARY_RED : SETTING_LIGHT_SECONDARY_RED;
-        uint8_t* channels[] = {&color->r, &color->g, &color->b};
-        uint8_t* channel = channels[id - first];
+        default: {
+            bool primary =
+                id == SETTING_LIGHT_PRIMARY || (id >= SETTING_LIGHT_PRIMARY_RED && id <= SETTING_LIGHT_PRIMARY_BLUE);
+            ledfx_rgb_t* color = primary ? &status.primary : &status.secondary;
 
-        if (!write) {
-            *value = *channel;
-            return true;
+            if (id == SETTING_LIGHT_PRIMARY || id == SETTING_LIGHT_SECONDARY) {
+                if (action == LIGHT_SETTING_READ) {
+                    /* Zero represents a custom RGB color outside the preset palette. */
+                    *value = 0U;
+                    for (size_t idx = 0U; idx < APP_UI_LIGHT_COLOR_COUNT; ++idx) {
+                        const ledfx_rgb_t* preset = &light_palette[idx];
+
+                        if (preset->r == color->r && preset->g == color->g && preset->b == color->b) {
+                            *value = (uint16_t)(idx + 1U);
+                            break;
+                        }
+                    }
+                    return true;
+                }
+                if (*value != 0U) {
+                    *color = light_palette[*value - 1U];
+                }
+            } else {
+                setting_id_t first = primary ? SETTING_LIGHT_PRIMARY_RED : SETTING_LIGHT_SECONDARY_RED;
+                uint8_t* channels[] = {&color->r, &color->g, &color->b};
+                uint8_t* channel = channels[id - first];
+
+                if (action == LIGHT_SETTING_READ) {
+                    *value = *channel;
+                    return true;
+                }
+                *channel = (uint8_t)*value;
+            }
+            if (action == LIGHT_SETTING_APPLY) {
+                return app_light_set_colors(status.primary, status.secondary);
+            }
+            status.effect = LEDFX_EFFECT_STATIC;
+            status.primary = *color;
+            break;
         }
-        *channel = (uint8_t)*value;
     }
-    return app_light_set_colors(status.primary, status.secondary);
+    app_light_set_preview(&status, 0U);
+    return true;
 }
 
 /**
@@ -534,7 +539,9 @@ static nixie_status_t prv_menu_access(bool write) {
         return prv_menu_clock_access(write);
     }
     if (menu.group == MENU_LIGHT) {
-        return prv_access_light(id, value, write) ? NIXIE_OK : NIXIE_NOT_READY;
+        return prv_access_light(id, value, write ? LIGHT_SETTING_APPLY : LIGHT_SETTING_READ)
+                   ? NIXIE_OK
+                   : NIXIE_NOT_READY;
     }
     if (menu.group == MENU_SOUND) {
         app_sound_settings_t settings;
@@ -647,7 +654,6 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
     if (menu.level == MENU_ITEMS) {
         menu.item = (uint8_t)prv_step_choice(menu.item, 0U, menu_items[menu.group].count - 1U, direction);
         menu.focus_ms = now;
-        (void)app_light_set_preview(APP_LIGHT_PREVIEW_NONE);
         return;
     }
     if (menu.level == MENU_SELECT_DIGIT) {
@@ -714,7 +720,9 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
     if (next != *value) {
         *value = next;
         menu.changed = true;
-        if (menu.group == MENU_DATE && value != &menu.draft[0]) {
+        if (menu.group == MENU_LIGHT) {
+            (void)prv_access_light(prv_menu_setting(), value, LIGHT_SETTING_PREVIEW);
+        } else if (menu.group == MENU_DATE && value != &menu.draft[0]) {
             uint8_t days =
                 app_clock_days_in_month((uint16_t)(APP_CLOCK_YEAR_MIN + menu.draft[2]), (uint8_t)menu.draft[1]);
 
@@ -726,7 +734,7 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
 }
 
 /**
- * \brief           Leave the editor and keep a color preview until its item is left
+ * \brief           Leave the editor and restore the active lighting
  * \param[in]       now: Monotonic time in milliseconds
  */
 static void prv_menu_leave_editor(uint32_t now) {
@@ -734,6 +742,7 @@ static void prv_menu_leave_editor(uint32_t now) {
     menu.saving = false;
     menu.direction = 0;
     menu.focus_ms = now;
+    app_light_set_preview(NULL, 0U);
 }
 
 /**
@@ -789,7 +798,7 @@ static void prv_menu_ok(uint32_t now) {
     menu.level = MENU_SELECT_DIGIT;
     menu.cursor = 0U;
     if (menu.group == MENU_LIGHT) {
-        (void)app_light_set_preview(prv_light_color_slot(prv_menu_setting()));
+        (void)prv_access_light(prv_menu_setting(), &menu.draft[0], LIGHT_SETTING_PREVIEW);
     }
 }
 
@@ -806,7 +815,6 @@ static void prv_menu_back(uint32_t now) {
     } else if (menu.level == MENU_ITEMS) {
         menu.level = MENU_GROUPS;
         menu.focus_ms = now;
-        (void)app_light_set_preview(APP_LIGHT_PREVIEW_NONE);
     } else {
         prv_menu_close(now);
     }
@@ -1162,6 +1170,9 @@ static void prv_show_menu(uint32_t now) {
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
     if (menu.error && (uint32_t)(now - menu.error_ms) < APP_UI_MENU_ERROR_MS) {
         prv_put_pair(frame.symbols, layout->digit_count - APP_UI_DIGITS_PER_PAIR, 0U);
+        if (menu.group != MENU_LIGHT) {
+            app_light_set_preview(NULL, 0U);
+        }
         prv_present_view(&frame);
         return;
     }
@@ -1212,6 +1223,9 @@ static void prv_show_menu(uint32_t now) {
     anode = board->elements[layout->digits[focus]].anode_channel;
 
     frame.attenuation[anode] = app_ui_fade_attenuation(distance_ms, half_ms, APP_UI_POLL_MS);
+    if (menu.level >= MENU_SELECT_DIGIT && menu.group != MENU_LIGHT) {
+        app_light_set_preview(NULL, layout->digit_led_masks[focus]);
+    }
     prv_present_view(&frame);
 }
 
@@ -1353,6 +1367,8 @@ void app_ui_process(bool can_render) {
         }
         if (can_render) {
             prv_show_menu(now);
+        } else if (menu.group != MENU_LIGHT) {
+            app_light_set_preview(NULL, 0U);
         }
         return;
     }

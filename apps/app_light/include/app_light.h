@@ -11,12 +11,6 @@
 extern "C" {
 #endif
 
-typedef enum {
-    APP_LIGHT_PREVIEW_NONE = 0,
-    APP_LIGHT_PREVIEW_PRIMARY,
-    APP_LIGHT_PREVIEW_SECONDARY,
-} app_light_preview_t;
-
 typedef struct {
     ledfx_effect_t effect;
     ledfx_rgb_t primary;
@@ -42,9 +36,9 @@ bool app_light_set_colors(ledfx_rgb_t primary, ledfx_rgb_t secondary);
 bool app_light_set_speed(uint8_t speed);
 bool app_light_set_brightness(uint8_t brightness);
 
-/* Foreground-only. Temporarily show a color slot as static at current brightness.
- * Does not change the selected effect or colors. NONE resumes that effect. */
-bool app_light_set_preview(app_light_preview_t preview);
+/* Foreground-only. Copy a temporary lighting draft, or pass NULL to render the
+ * committed settings with the indicated focus LEDs. NULL and a zero mask clear both. */
+void app_light_set_preview(const app_light_status_t* draft, uint16_t focus_leds);
 
 /* Foreground-only. Read requested parameters, independent of DMA completion.
  * Returns false for NULL or before successful initialization. */

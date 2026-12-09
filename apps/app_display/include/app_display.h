@@ -21,6 +21,7 @@ typedef struct {
     /* Board element indices, NIXIE_CHANNEL_UNASSIGNED for absent points.
      * Four-digit panels use LEFT_TOP/BOTTOM for the central colon. */
     uint8_t points[APP_DISPLAY_POINT_COUNT];
+    uint16_t digit_led_masks[APP_DISPLAY_MAX_DIGITS]; /* WS2812 chain bits per digit, zero for no focus LEDs. */
 } app_display_layout_t;
 
 typedef struct {

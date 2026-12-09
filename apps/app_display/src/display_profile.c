@@ -94,6 +94,8 @@ static const app_display_layout_t upper_board_layout = {
             [APP_DISPLAY_POINT_RIGHT_TOP] = 6U,    /* C3 */
             [APP_DISPLAY_POINT_RIGHT_BOTTOM] = 7U, /* C13 */
         },
+    /* Two consecutive chain positions per digit, with LED 0 under the rightmost digit. */
+    .digit_led_masks = {0x0C00U, 0x0300U, 0x00C0U, 0x0030U, 0x000CU, 0x0003U},
 };
 
 /* IN-12 stack order from AlexGyver NixieClock v2.5, independent of channel wiring. */

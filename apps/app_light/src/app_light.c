@@ -7,16 +7,20 @@
 #include <stddef.h>
 #include <string.h>
 
-#define APP_LIGHT_FRAME_MS 33U
+#define APP_LIGHT_FRAME_MS  33U
+#define APP_LIGHT_FOCUS_DIM 4U
 
 /* Compare the complete RGB representation without reading padding. */
 _Static_assert(sizeof(bsp_ws2812_rgb_t) == 3U, "WS2812 RGB must contain three packed bytes");
+_Static_assert(BSP_WS2812_MAX_LEDS <= 16U, "WS2812 indices must fit in the focus mask");
 
 static bsp_ws2812_rgb_t desired_frame[BSP_WS2812_MAX_LEDS];
 static bsp_ws2812_rgb_t last_sent[BSP_WS2812_MAX_LEDS];
 
 static ledfx_config_t config;
-static app_light_preview_t preview;
+static app_light_status_t preview;
+static uint16_t focus_mask;
+static bool preview_active;
 
 static uint64_t effect_elapsed_ms;
 static uint32_t effect_updated_ms;
@@ -157,15 +161,19 @@ bool app_light_set_brightness(uint8_t value) {
     return true;
 }
 
-bool app_light_set_preview(app_light_preview_t value) {
-    if (!initialized || (unsigned)value > APP_LIGHT_PREVIEW_SECONDARY) {
-        return false;
+void app_light_set_preview(const app_light_status_t* draft, uint16_t focus_leds) {
+    if (!initialized) {
+        return;
     }
-    if (preview != value) {
-        preview = value;
-        dirty = true;
+    focus_leds = draft == NULL ? focus_leds & (uint16_t)((1UL << led_count) - 1UL) : 0U;
+    if (draft != NULL) {
+        preview = *draft;
+    } else if (!preview_active && focus_mask == focus_leds) {
+        return;
     }
-    return true;
+    preview_active = draft != NULL;
+    focus_mask = focus_leds;
+    dirty = true;
 }
 
 bool app_light_get_status(app_light_status_t* status) {
@@ -215,22 +223,35 @@ void app_light_process(void) {
     now = bsp_time_ms();
     prv_update_effect_time(now);
 
-    animated = preview == APP_LIGHT_PREVIEW_NONE && config.effect != LEDFX_EFFECT_STATIC;
+    animated = (preview_active ? preview.effect : config.effect) != LEDFX_EFFECT_STATIC;
     if (dirty || (animated && (uint32_t)(now - last_render_ms) >= APP_LIGHT_FRAME_MS)) {
         ledfx_config_t rendered = config;
         ledfx_rgb_t pixels[BSP_WS2812_MAX_LEDS];
+        uint8_t level = brightness;
 
-        if (preview != APP_LIGHT_PREVIEW_NONE) {
-            rendered.effect = LEDFX_EFFECT_STATIC;
-            rendered.primary = preview == APP_LIGHT_PREVIEW_PRIMARY ? config.primary : config.secondary;
+        if (preview_active) {
+            rendered.effect = preview.effect;
+            rendered.primary = preview.primary;
+            rendered.secondary = preview.secondary;
+            rendered.speed = preview.speed;
+            level = preview.brightness;
         }
         if (!ledfx_render(&rendered, pixels, led_count, effect_elapsed_ms)) {
             return;
         }
 
         for (uint8_t idx = 0U; idx < led_count; ++idx) {
-            ledfx_rgb_t color = ledfx_color_scale(pixels[idx], brightness);
+            ledfx_rgb_t color = pixels[idx];
+            uint8_t pixel_level = level;
 
+            if (focus_mask != 0U) {
+                if ((focus_mask & (1U << idx)) != 0U) {
+                    color = rendered.primary;
+                } else {
+                    pixel_level /= APP_LIGHT_FOCUS_DIM;
+                }
+            }
+            color = ledfx_color_scale(color, pixel_level);
             desired_frame[idx] = (bsp_ws2812_rgb_t){color.r, color.g, color.b};
         }
 
