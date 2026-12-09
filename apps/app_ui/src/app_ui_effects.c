@@ -50,7 +50,6 @@ static struct {
     uint8_t order[APP_DISPLAY_MAX_DIGITS];
     uint8_t view;
     uint8_t mode;
-    uint8_t first_digit;
     uint8_t cycle;
     bool keep_clock_points;
     bool ready;
@@ -72,7 +71,6 @@ app_ui_effect_settings_t app_ui_get_effect_settings(void) {
 bool app_ui_set_effect_settings(const app_ui_effect_settings_t* new_settings) {
     if (new_settings == NULL ||
         new_settings->effect >= APP_UI_EFFECT_COUNT ||
-        new_settings->seconds >= APP_UI_EFFECT_COUNT ||
         new_settings->points >= APP_UI_POINTS_COUNT ||
         new_settings->exercise >= APP_UI_EXERCISE_COUNT) {
         return false;
@@ -132,8 +130,8 @@ static uint8_t prv_depth_index(const uint8_t* order, uint8_t digit) {
  */
 static bool prv_roll(app_display_frame_t* frame, const app_display_profile_t* profile, uint8_t mode, uint32_t tick) {
     const app_display_layout_t* layout = profile->layout;
-    const uint8_t* digits = &layout->digits[transition.first_digit];
-    uint8_t count = layout->digit_count - transition.first_digit;
+    const uint8_t* digits = layout->digits;
+    uint8_t count = layout->digit_count;
     const uint8_t* depth = mode == APP_UI_EFFECT_DEPTH ? profile->digit_depth_order : NULL;
     uint8_t cascade_digit = 0U;
     bool active = false;
@@ -293,8 +291,8 @@ static bool prv_render(
     uint32_t elapsed
 ) {
     const app_display_layout_t* layout = profile->layout;
-    const uint8_t* digits = &layout->digits[transition.first_digit];
-    uint8_t count = layout->digit_count - transition.first_digit;
+    const uint8_t* digits = layout->digits;
+    uint8_t count = layout->digit_count;
     uint8_t mode = transition.mode;
     uint32_t tick = elapsed / TRANSITION_STEP_MS;
 
@@ -424,7 +422,7 @@ static void prv_points(app_display_frame_t* frame, const app_display_profile_t* 
  * \brief           Publish the current view and advance its transition
  * \param[in]       target: Latest unanimated view content.
  * \param[in]       view: Identifier of the active screen.
- * \param[in]       time_view: Whether changes to the last pair are second ticks.
+ * \param[in]       time_view: Whether the target is the clock view with animated separators.
  * \param[in]       now: Monotonic time in milliseconds.
  * \param[out]      temporary: Whether an accepted frame shows intermediate content.
  * \return          The result from `app_display_present()`.
@@ -442,25 +440,18 @@ nixie_status_t app_ui_effect_present(
     nixie_status_t result;
     bool active = false;
 
-    if (transition.ready && transition.mode == APP_UI_EFFECT_NORMAL) {
-        uint8_t limit =
-            time_view && layout->digit_count == APP_UI_TIME_HMS_DIGITS ? APP_UI_TIME_HM_DIGITS : layout->digit_count;
-        bool major = view != transition.view;
-        bool changed = major;
-        uint8_t mode;
+    if (transition.ready && transition.mode == APP_UI_EFFECT_NORMAL && settings.effect != APP_UI_EFFECT_NORMAL) {
+        bool changed = view != transition.view;
 
-        for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
+        for (uint8_t idx = 0U; idx < layout->digit_count && !changed; ++idx) {
             uint8_t element = layout->digits[idx];
 
-            if (target->symbols[element] != transition.previous[element]) {
-                changed = true;
-                major |= idx < limit;
-            }
+            changed = target->symbols[element] != transition.previous[element];
         }
-        mode = major ? settings.effect : settings.seconds;
-        if (changed && mode != APP_UI_EFFECT_NORMAL) {
-            transition.first_digit = major ? 0U : limit;
-            prv_shuffle(layout->digit_count - transition.first_digit, now);
+        if (changed) {
+            uint8_t mode = settings.effect;
+
+            prv_shuffle(layout->digit_count, now);
             if (mode == APP_UI_EFFECT_RANDOM || mode == APP_UI_EFFECT_CYCLE) {
                 uint32_t index =
                     mode == APP_UI_EFFECT_RANDOM ? transition.random >> SHUFFLE_SAMPLE_SHIFT : transition.cycle++;
@@ -495,7 +486,7 @@ nixie_status_t app_ui_effect_present(
     }
     if (frame.blend != 0U) {
         memcpy(frame.blend_symbols, frame.symbols, sizeof(frame.blend_symbols));
-        for (uint8_t idx = transition.first_digit; idx < layout->digit_count; ++idx) {
+        for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
             uint8_t element = layout->digits[idx];
 
             if (transition.mode != APP_UI_EFFECT_HYBRID || target->symbols[element] != 0U) {

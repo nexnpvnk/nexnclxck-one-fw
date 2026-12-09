@@ -65,7 +65,6 @@ typedef enum {
 
 typedef struct {
     uint8_t effect;
-    uint8_t seconds;
     uint8_t points;
     uint8_t exercise;
 } app_ui_effect_settings_t;

@@ -175,7 +175,7 @@ clock set -d 2026-11-14 -t 12:34:56
 | Manual buzzer enable / disable | `buzzer on` / `buzzer off` |
 | Display status | `display` |
 | Brightness 0..100%, refresh 1..400 Hz, blanking in µs | `display set -b 100 -r 120 -t 600` |
-| Show or set tube display effects | `display effect` / `display effect --mode gates --seconds fade` |
+| Show or set tube display effects | `display effect` / `display effect --mode gates --points rtc` |
 | Run one cathode exercise cycle | `display exercise` |
 | Lighting parameters | `light` |
 | Lighting effect | `light set --effect fade` |

@@ -49,7 +49,7 @@ static const WshShellOption_t exercise_opts[] = {
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
-enum { EFFECT_DEFAULT, EFFECT_HELP, EFFECT_MAIN, EFFECT_SECONDS, EFFECT_POINTS, EFFECT_EXERCISE, EFFECT_END };
+enum { EFFECT_DEFAULT, EFFECT_HELP, EFFECT_MODE, EFFECT_POINTS, EFFECT_EXERCISE, EFFECT_END };
 
 static const WshShellOptionEnum_t effect_choices = {app_ui_effect_names, APP_UI_EFFECT_COUNT};
 static const WshShellOptionEnum_t points_choices = {app_ui_points_names, APP_UI_POINTS_COUNT};
@@ -58,9 +58,7 @@ static const WshShellOptionEnum_t exercise_choices = {app_ui_exercise_names, APP
 static const WshShellOption_t effect_opts[] = {
     {EFFECT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show settings")},
     {EFFECT_HELP, WSH_SHELL_OPT_HELP()},
-    {EFFECT_MAIN, WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-m", "--mode", &effect_choices, "Main transition")},
-    {EFFECT_SECONDS,
-     WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-s", "--seconds", &effect_choices, "Seconds transition")},
+    {EFFECT_MODE, WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-m", "--mode", &effect_choices, "Digit transition")},
     {EFFECT_POINTS,
      WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-p", "--points", &points_choices, "Separator effect")},
     {EFFECT_EXERCISE,
@@ -254,12 +252,8 @@ static WSH_SHELL_RET_STATE_t prv_effect_handler(
     if (result != APP_CLI_ARGS_READY) {
         return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (values[EFFECT_MAIN] != NULL ||
-        values[EFFECT_SECONDS] != NULL ||
-        values[EFFECT_POINTS] != NULL ||
-        values[EFFECT_EXERCISE] != NULL) {
-        settings.effect = app_cli_enum_index(&effect_choices, values[EFFECT_MAIN], settings.effect);
-        settings.seconds = app_cli_enum_index(&effect_choices, values[EFFECT_SECONDS], settings.seconds);
+    if (values[EFFECT_MODE] != NULL || values[EFFECT_POINTS] != NULL || values[EFFECT_EXERCISE] != NULL) {
+        settings.effect = app_cli_enum_index(&effect_choices, values[EFFECT_MODE], settings.effect);
         settings.points = app_cli_enum_index(&points_choices, values[EFFECT_POINTS], settings.points);
         settings.exercise = app_cli_enum_index(&exercise_choices, values[EFFECT_EXERCISE], settings.exercise);
         if (!app_ui_set_effect_settings(&settings)) {
@@ -267,9 +261,8 @@ static WSH_SHELL_RET_STATE_t prv_effect_handler(
         }
     }
     WSH_SHELL_PRINT_SYS(
-        "Mode: %s | Seconds: %s | Points: %s | Exercise: %s\n",
+        "Mode: %s | Points: %s | Exercise: %s\n",
         app_ui_effect_names[settings.effect],
-        app_ui_effect_names[settings.seconds],
         app_ui_points_names[settings.points],
         app_ui_exercise_names[settings.exercise]
     );
