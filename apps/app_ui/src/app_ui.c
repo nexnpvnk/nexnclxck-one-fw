@@ -1257,8 +1257,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
         frame.dot_elements = 0U;
         frame.blink_elements = prv_render_time(frame.symbols, &datetime, time_valid);
     }
-    if (app_ui_effect_present(&frame, (uint8_t)shown, shown == SCREEN_TIME, now, &transition_frame_present) ==
-        NIXIE_OK) {
+    if (app_ui_effect_present(&frame, (uint8_t)shown, now, &transition_frame_present) == NIXIE_OK) {
         cathode_exercise.frame_present = false;
         menu.frame_present = false;
     }

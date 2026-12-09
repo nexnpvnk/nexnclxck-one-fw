@@ -67,7 +67,7 @@ static struct {
     uint8_t view;
     uint8_t mode;
     uint8_t cycle;
-    bool keep_points;
+    bool keep_separators;
     bool ready;
 } transition;
 
@@ -361,7 +361,6 @@ static bool prv_render(
 
             if (target->symbols[element] != transition.from[element]) {
                 frame->symbols[element] = NIXIE_SYMBOL_BLANK;
-                frame->dot_elements &= (uint16_t)~(1U << element);
                 active = true;
             }
         }
@@ -472,18 +471,11 @@ static void prv_points(app_display_frame_t* frame, const app_display_profile_t* 
  * \brief           Publish the current view and advance its transition
  * \param[in]       target: Latest unanimated view content.
  * \param[in]       view: Identifier of the active screen.
- * \param[in]       time_view: Whether the target is the clock view with animated separators.
  * \param[in]       now: Monotonic time in milliseconds.
  * \param[out]      temporary: Whether an accepted frame shows intermediate content.
  * \return          The result from `app_display_present()`.
  */
-nixie_status_t app_ui_effect_present(
-    const app_display_frame_t* target,
-    uint8_t view,
-    bool time_view,
-    uint32_t now,
-    bool* temporary
-) {
+nixie_status_t app_ui_effect_present(const app_display_frame_t* target, uint8_t view, uint32_t now, bool* temporary) {
     const app_display_profile_t* profile = app_display_profile();
     const app_display_layout_t* layout = profile->layout;
     app_display_frame_t frame = *target;
@@ -491,7 +483,8 @@ nixie_status_t app_ui_effect_present(
     bool active = false;
 
     if (transition.ready && transition.mode == APP_UI_EFFECT_NORMAL && settings.effect != APP_UI_EFFECT_NORMAL) {
-        bool changed = view != transition.view;
+        bool view_changed = view != transition.view;
+        bool changed = view_changed;
 
         for (uint8_t idx = 0U; idx < layout->digit_count && !changed; ++idx) {
             uint8_t element = layout->digits[idx];
@@ -514,10 +507,8 @@ nixie_status_t app_ui_effect_present(
             if (mode != APP_UI_EFFECT_NORMAL) {
                 memcpy(transition.from, transition.previous, sizeof(transition.from));
                 transition.mode = mode;
-                transition.keep_points =
-                    mode == APP_UI_EFFECT_BLACKOUT ||
-                    mode == APP_UI_EFFECT_GLITCH ||
-                    (time_view && view == transition.view);
+                transition.keep_separators =
+                    !view_changed || mode == APP_UI_EFFECT_BLACKOUT || mode == APP_UI_EFFECT_GLITCH;
                 transition.started_ms = now;
             }
         }
@@ -527,7 +518,7 @@ nixie_status_t app_ui_effect_present(
         if (!active) {
             frame = *target;
             transition.mode = APP_UI_EFFECT_NORMAL;
-        } else if (!transition.keep_points) {
+        } else if (!transition.keep_separators) {
             frame.dot_elements = 0U;
             frame.blink_elements = 0U;
             for (uint8_t idx = 0U; idx < APP_DISPLAY_POINT_COUNT; ++idx) {
@@ -539,9 +530,7 @@ nixie_status_t app_ui_effect_present(
             }
         }
     }
-    if (!active || transition.keep_points) {
-        prv_points(&frame, profile, now);
-    }
+    prv_points(&frame, profile, now);
     if (frame.blend != 0U) {
         memcpy(frame.blend_symbols, frame.symbols, sizeof(frame.blend_symbols));
         for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {

@@ -9,13 +9,7 @@
 #define APP_UI_POLL_MS         20U
 
 /* Numeric screen ID is used only to detect view changes. */
-nixie_status_t app_ui_effect_present(
-    const app_display_frame_t* target,
-    uint8_t view,
-    bool time_view,
-    uint32_t now,
-    bool* temporary
-);
+nixie_status_t app_ui_effect_present(const app_display_frame_t* target, uint8_t view, uint32_t now, bool* temporary);
 void app_ui_effect_reset(void);
 uint8_t app_ui_fade_attenuation(uint32_t distance_ms, uint32_t half_ms, uint32_t dark_half_ms);
 
