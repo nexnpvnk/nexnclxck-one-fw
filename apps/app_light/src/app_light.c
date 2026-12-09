@@ -82,7 +82,7 @@ bool app_light_reset(void) {
 }
 
 bool app_light_set_effect(ledfx_effect_t effect) {
-    if (!initialized || effect >= LEDFX_EFFECT_COUNT) {
+    if (!initialized || (unsigned)effect >= LEDFX_EFFECT_COUNT) {
         return false;
     }
 
@@ -224,7 +224,7 @@ void app_light_process(void) {
          * frame accepted by the physical transport. */
         pending = !have_sent;
 
-        for (uint8_t idx = 0U; idx < led_count; ++idx) {
+        for (uint8_t idx = 0U; idx < led_count && !pending; ++idx) {
             ledfx_rgb_t color = ledfx_color_scale(pixels[idx], brightness);
 
             if (color.r != last_sent[idx].r || color.g != last_sent[idx].g || color.b != last_sent[idx].b) {

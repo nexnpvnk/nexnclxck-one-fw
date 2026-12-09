@@ -113,7 +113,8 @@ typedef struct {
 /* All functions are foreground-only, have no hardware side effects and allocate
  * no memory. Descriptors are borrowed only for the duration of each call. */
 nixie_status_t nixie_validate_board(const nixie_board_t* board, const nixie_caps_t* caps, nixie_issue_t* issue);
-/* A failed compilation may modify plan; never publish it unless NIXIE_OK. */
+/* Validates the supplied board and caps while compiling the frame. A failed
+ * compilation may modify plan, so publish it only on NIXIE_OK. */
 nixie_status_t nixie_compile(
     const nixie_board_t* board,
     const nixie_timing_t* timing,

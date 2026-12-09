@@ -224,10 +224,8 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
 /* A failed snapshot is transient. Readiness/range failures are explicit and
  * may blank time, without preventing independent sensor screens. */
 static bool prv_read_clock(app_clock_datetime_t* datetime, bool* time_valid) {
-    app_clock_status_t status;
-    if (!app_clock_get_status(&status)) {
-        return false;
-    }
+    app_clock_status_t status = app_clock_get_status();
+
     *time_valid = status.rtc_ready && status.source_ready;
     if (*time_valid) {
         if (!app_clock_get(datetime)) {

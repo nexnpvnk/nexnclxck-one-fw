@@ -37,10 +37,6 @@ static uint8_t prv_button_get_state(lwbtn_t* group, lwbtn_btn_t* button) {
 
     (void)group;
 
-    if (idx >= BSP_BUTTON_COUNT) {
-        return 0U;
-    }
-
     return (uint8_t)((bsp_buttons_get_pressed_mask() >> idx) & 1U);
 }
 
@@ -65,10 +61,6 @@ static void prv_button_event(lwbtn_t* group, lwbtn_btn_t* button, lwbtn_evt_t ev
     size_t idx = (size_t)(button - buttons);
 
     (void)group;
-
-    if (idx >= BSP_BUTTON_COUNT) {
-        return;
-    }
 
     switch (event) {
         case LWBTN_EVT_ONPRESS:

@@ -9,6 +9,8 @@
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_EFFECT, OPT_PRIMARY, OPT_SECONDARY, OPT_SPEED, OPT_BRIGHTNESS, OPT_END };
 
+_Static_assert(LEDFX_EFFECT_COUNT <= UINT8_MAX, "Light enum indices must leave UINT8_MAX for invalid values");
+
 static const WshShellOptionEnum_t effect_choices = {
     .Values = ledfx_effect_names,
     .Count = LEDFX_EFFECT_COUNT,
@@ -90,8 +92,6 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
         WSH_SHELL_PRINT_ERR("Lighting unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    const char* effect_name =
-        (unsigned)status.effect < LEDFX_EFFECT_COUNT ? ledfx_effect_names[status.effect] : "unknown";
     WSH_SHELL_PRINT_SYS(
         "LEDs       : %u\n"
         "Effect     : %s\n"
@@ -100,7 +100,7 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
         "Speed      : %u/255\n"
         "Brightness : %u/255\n",
         (unsigned)status.led_count,
-        effect_name,
+        ledfx_effect_names[status.effect],
         (unsigned)status.primary.r,
         (unsigned)status.primary.g,
         (unsigned)status.primary.b,

@@ -154,11 +154,7 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
         return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
-    if (!app_clock_get_status(&status)) {
-        WSH_SHELL_PRINT_ERR("RTC status unavailable\n");
-        return WSH_SHELL_RET_STATE_ERROR;
-    }
-
+    status = app_clock_get_status();
     WSH_SHELL_PRINT_SYS(
         "RTC      : %s\n"
         "SOURCE   : %s\n",
@@ -193,6 +189,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
 ) {
     app_clock_datetime_t datetime = {0};
     app_cli_args_result_t args_result;
+    app_clock_set_result_t set_result;
     const char* values[OPT_END];
     const char* date_text;
     const char* time_text;
@@ -217,12 +214,13 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         WSH_SHELL_PRINT_WARN("Invalid time format: expected HH:MM:SS\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (!app_clock_datetime_is_valid(&datetime)) {
+    set_result = app_clock_set(&datetime);
+    if (set_result == APP_CLOCK_SET_INVALID_DATETIME) {
         WSH_SHELL_PRINT_WARN("Invalid date or time: years 2000..2099, time 00:00:00..23:59:59\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
-    if (!app_clock_set(&datetime)) {
+    if (set_result != APP_CLOCK_SET_OK) {
         WSH_SHELL_PRINT_ERR("Failed to write RTC date and time\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }

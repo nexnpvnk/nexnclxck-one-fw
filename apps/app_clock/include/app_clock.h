@@ -34,13 +34,19 @@ typedef struct {
     bool source_ready;
 } app_clock_status_t;
 
+typedef enum {
+    APP_CLOCK_SET_OK,
+    APP_CLOCK_SET_INVALID_DATETIME,
+    APP_CLOCK_SET_RTC_ERROR,
+} app_clock_set_result_t;
+
 /* Read a consistent calendar snapshot from the running RTC. */
 bool app_clock_get(app_clock_datetime_t* datetime);
-bool app_clock_set(const app_clock_datetime_t* datetime);
+app_clock_set_result_t app_clock_set(const app_clock_datetime_t* datetime);
 /* Pure calendar validation (2000..2099); does not access the RTC. */
 bool app_clock_datetime_is_valid(const app_clock_datetime_t* datetime);
 
-bool app_clock_get_status(app_clock_status_t* status);
+app_clock_status_t app_clock_get_status(void);
 
 #ifdef __cplusplus
 }

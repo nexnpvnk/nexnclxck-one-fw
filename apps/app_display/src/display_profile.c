@@ -78,6 +78,11 @@ static const nixie_element_t upper_board[] = {
     {.tube = &separator, .anode_channel = 2, .cathode_channels = &separator_channels[3]},
 };
 
+_Static_assert(
+    sizeof(upper_board) / sizeof(upper_board[0]) <= NIXIE_MAX_ELEMENTS,
+    "The upper board must fit in a display frame"
+);
+
 /* Physical positions on the upper board, independent of the current UI screen. */
 static const app_display_layout_t upper_board_layout = {
     .digit_count = 6U,

@@ -205,7 +205,7 @@ app_cli_args_result_t app_cli_collect_args(
  * \param[in]       choices: Shell option descriptor containing the allowed values.
  * \param[in]       text: Option value or NULL for an omitted option.
  * \param[in]       current: Value to retain when the option is omitted.
- * \return          Choice index, or UINT8_MAX for an invalid value.
+ * \return          Choice index, or UINT8_MAX for an invalid or unrepresentable value.
  */
 uint8_t app_cli_enum_index(const WshShellOptionEnum_t* choices, const char* text, uint8_t current) {
     if (text == NULL) {
@@ -222,10 +222,10 @@ uint8_t app_cli_enum_index(const WshShellOptionEnum_t* choices, const char* text
 /**
  * \brief           Read an optional decimal argument and report invalid input
  * \param[in]       text: Argument text, or `NULL` if the option was omitted.
- * \param[in]       option: Option name reported in diagnostics.
+ * \param[in]       option: Non-null option name reported in diagnostics.
  * \param[in]       minimum: Smallest permitted value.
  * \param[in]       maximum: Largest permitted value.
- * \param[out]      value: Parsed value, left unchanged if omitted or invalid.
+ * \param[out]      value: Non-null destination, left unchanged if omitted or invalid.
  * \return          `true` if the option is absent or valid, otherwise `false`.
  */
 bool app_cli_read_optional_decimal(
@@ -242,9 +242,6 @@ bool app_cli_read_optional_decimal(
 
     if (text == NULL) {
         return true;
-    }
-    if (option == NULL || value == NULL) {
-        return false;
     }
     cutoff = maximum / 10U;
     last_digit = maximum % 10U;

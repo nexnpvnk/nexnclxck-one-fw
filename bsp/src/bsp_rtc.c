@@ -135,11 +135,9 @@ bool bsp_rtc_write(const bsp_rtc_datetime_t* datetime) {
     return prv_rtc_end_update();
 }
 
-bool bsp_rtc_get_status(bsp_rtc_status_t* status) {
-    if (status == NULL) {
-        return false;
-    }
-    status->ready = ready;
-    status->source_ready = (RCC->BDCR & RCC_BDCR_LSERDY) != 0U;
-    return true;
+bsp_rtc_status_t bsp_rtc_get_status(void) {
+    return (bsp_rtc_status_t){
+        .ready = ready,
+        .source_ready = (RCC->BDCR & RCC_BDCR_LSERDY) != 0U,
+    };
 }

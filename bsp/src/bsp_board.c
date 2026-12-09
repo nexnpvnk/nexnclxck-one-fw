@@ -3,11 +3,11 @@
 #include "bsp_pins.h"
 
 /* Check the calculations before narrowing their results to peripheral registers. */
-_Static_assert(1000000UL <= PLATFORM_HCLK_HZ, "The microsecond counter clock must be achievable");
+_Static_assert(BSP_TIM_US_RATE_HZ <= PLATFORM_HCLK_HZ, "The microsecond counter clock must be achievable");
 _Static_assert(
     BSP_TIM_US_PSC <= TIM_PSC_PSC &&
         PLATFORM_HCLK_HZ % (BSP_TIM_US_PSC + 1U) == 0U &&
-        PLATFORM_HCLK_HZ / (BSP_TIM_US_PSC + 1U) == 1000000UL,
+        PLATFORM_HCLK_HZ / (BSP_TIM_US_PSC + 1U) == BSP_TIM_US_RATE_HZ,
     "The microsecond prescaler must fit 16 bits and produce the exact counter clock"
 );
 _Static_assert(

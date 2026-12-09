@@ -101,7 +101,7 @@ void app_bme280_process(void) {
      * Subsequent attempts use the interval selected by
      * the previous outcome, independently of readings availability.
      */
-    if (poll_interval_ms != 0U && (uint32_t)(now - last_start) < poll_interval_ms) {
+    if ((uint32_t)(now - last_start) < poll_interval_ms) {
         return;
     }
 

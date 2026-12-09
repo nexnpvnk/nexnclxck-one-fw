@@ -23,7 +23,6 @@ static nixie_status_t prv_publish_configuration(
     const app_display_frame_t* content
 ) {
     const app_display_profile_t* profile = &display_default_profile;
-    /* Callers supply a frame for the immutable profile. Reject invalid geometry before indexing it. */
     if (profile->board.element_count == 0U ||
         profile->board.element_count > NIXIE_MAX_ELEMENTS ||
         ((uint32_t)content->blink_elements >> profile->board.element_count) != 0U) {

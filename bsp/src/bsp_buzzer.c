@@ -5,26 +5,35 @@
 
 #define BSP_BUZZER_TIMER_MAX_PERIOD ((uint32_t)UINT16_MAX + 1U)
 
+_Static_assert(
+    BSP_BUZZER_FREQ_MIN_HZ > 0U &&
+        BSP_BUZZER_FREQ_MIN_HZ <= BSP_BUZZER_FREQ_DEFAULT_HZ &&
+        BSP_BUZZER_FREQ_DEFAULT_HZ <= BSP_BUZZER_FREQ_MAX_HZ,
+    "The default buzzer frequency must be within its supported range"
+);
 static bool initialized;
 static bool enabled;
 static uint32_t frequency_hz = BSP_BUZZER_FREQ_DEFAULT_HZ;
 static uint8_t volume_percent = BSP_BUZZER_VOLUME_DEFAULT_PERCENT;
 
+/**
+ * \brief           Calculate the TIM16 counter rate from the active clock configuration
+ * \return          Current counter rate in hertz.
+ */
 static uint32_t prv_timer_tick_hz(void) {
     uint32_t clock_hz = SystemCoreClock;
     uint32_t divider = (RCC->CFGR & RCC_CFGR_PPRE) >> RCC_CFGR_PPRE_Pos;
 
-    /* STM32F0 timer clock doubles when APB prescaler != 1. */
+    /* STM32F0 feeds the timer with twice PCLK when APB is divided. */
     if (divider >= 4U) {
-        clock_hz >>= divider - 3U;
-        clock_hz *= 2U;
+        clock_hz >>= divider - 4U;
     }
 
     return clock_hz / (TIM16->PSC + 1U);
 }
 
 static uint32_t prv_calculate_compare(uint32_t period) {
-    if (!enabled || volume_percent == 0U) {
+    if (!enabled) {
         return 0U;
     }
 
@@ -35,38 +44,32 @@ static uint32_t prv_calculate_compare(uint32_t period) {
     return (max_compare * volume_percent + 50U) / 100U;
 }
 
+/**
+ * \brief           Program a frequency that fits TIM16 under the current clock settings
+ * \param[in]       requested_hz: Requested buzzer frequency.
+ * \return          `true` if a realizable period was programmed.
+ */
 static bool prv_configure_frequency(uint32_t requested_hz) {
-    if (requested_hz < BSP_BUZZER_FREQ_MIN_HZ || requested_hz > BSP_BUZZER_FREQ_MAX_HZ) {
+    if ((RCC->APB2ENR & RCC_APB2ENR_TIM16EN) == 0U ||
+        requested_hz < BSP_BUZZER_FREQ_MIN_HZ ||
+        requested_hz > BSP_BUZZER_FREQ_MAX_HZ) {
         return false;
     }
 
     uint32_t tick_hz = prv_timer_tick_hz();
-
-    if (tick_hz == 0U) {
-        return false;
-    }
-
-    /* Round to the nearest realizable whole timer period. */
     uint32_t period = (tick_hz + requested_hz / 2U) / requested_hz;
 
     if (period < 2U || period > BSP_BUZZER_TIMER_MAX_PERIOD) {
         return false;
     }
 
-    /* ARR and CCR1 are preloaded by bsp_buzzer_hw_init.
-     * Prevent an update event between the writes
-     * so the next PWM cycle uses a matching pair. */
-    TIM_TypeDef* timer = TIM16;
-    uint32_t cr1 = timer->CR1;
+    uint32_t cr1 = TIM16->CR1;
 
-    timer->CR1 = cr1 | TIM_CR1_UDIS;
-
+    /* Keep preloaded ARR and CCR1 changes together at the next update. */
+    TIM16->CR1 = cr1 | TIM_CR1_UDIS;
     TIM16->ARR = period - 1U;
-
     TIM16->CCR1 = prv_calculate_compare(period);
-
-    timer->CR1 = cr1;
-
+    TIM16->CR1 = cr1;
     return true;
 }
 
@@ -75,7 +78,7 @@ bool bsp_buzzer_init(void) {
         return true;
     }
 
-    if ((RCC->APB2ENR & RCC_APB2ENR_TIM16EN) == 0U || !prv_configure_frequency(BSP_BUZZER_FREQ_DEFAULT_HZ)) {
+    if (!prv_configure_frequency(BSP_BUZZER_FREQ_DEFAULT_HZ)) {
         return false;
     }
 

@@ -51,6 +51,11 @@ static const WshShellOption_t exercise_opts[] = {
 
 enum { EFFECT_DEFAULT, EFFECT_HELP, EFFECT_MODE, EFFECT_POINTS, EFFECT_EXERCISE, EFFECT_END };
 
+_Static_assert(
+    APP_UI_EFFECT_COUNT <= UINT8_MAX && APP_UI_POINTS_COUNT <= UINT8_MAX && APP_UI_EXERCISE_COUNT <= UINT8_MAX,
+    "Display enum indices must leave UINT8_MAX for invalid values"
+);
+
 static const WshShellOptionEnum_t effect_choices = {app_ui_effect_names, APP_UI_EFFECT_COUNT};
 static const WshShellOptionEnum_t points_choices = {app_ui_points_names, APP_UI_POINTS_COUNT};
 static const WshShellOptionEnum_t exercise_choices = {app_ui_exercise_names, APP_UI_EXERCISE_COUNT};

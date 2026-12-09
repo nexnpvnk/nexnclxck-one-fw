@@ -31,10 +31,6 @@ static uint8_t prv_days_in_month(uint16_t year, uint8_t month) {
         31U,
     };
 
-    if ((month < 1U) || (month > 12U)) {
-        return 0U;
-    }
-
     if (month == 2U && prv_is_leap_year(year)) {
         return 29U;
     }
@@ -137,11 +133,16 @@ bool app_clock_get(app_clock_datetime_t* datetime) {
     return true;
 }
 
-bool app_clock_set(const app_clock_datetime_t* datetime) {
+/**
+ * \brief           Validate and write the calendar in one RTC update
+ * \param[in]       datetime: Requested calendar fields. The weekday is calculated.
+ * \return          Write result or the reason the calendar was rejected.
+ */
+app_clock_set_result_t app_clock_set(const app_clock_datetime_t* datetime) {
     bsp_rtc_datetime_t bsp_rtc_datetime;
 
     if (!app_clock_datetime_is_valid(datetime)) {
-        return false;
+        return APP_CLOCK_SET_INVALID_DATETIME;
     }
 
     bsp_rtc_datetime.hour = datetime->hour;
@@ -155,23 +156,14 @@ bool app_clock_set(const app_clock_datetime_t* datetime) {
 
     bsp_rtc_datetime.weekday = (uint8_t)prv_weekday_calc(datetime->year, datetime->month, datetime->day);
 
-    return bsp_rtc_write(&bsp_rtc_datetime);
+    return bsp_rtc_write(&bsp_rtc_datetime) ? APP_CLOCK_SET_OK : APP_CLOCK_SET_RTC_ERROR;
 }
 
-bool app_clock_get_status(app_clock_status_t* status) {
-    bsp_rtc_status_t bsp_rtc_status;
+app_clock_status_t app_clock_get_status(void) {
+    bsp_rtc_status_t hardware = bsp_rtc_get_status();
 
-    if (status == NULL) {
-        return false;
-    }
-
-    if (!bsp_rtc_get_status(&bsp_rtc_status)) {
-        return false;
-    }
-
-    status->rtc_ready = bsp_rtc_status.ready;
-
-    status->source_ready = bsp_rtc_status.source_ready;
-
-    return true;
+    return (app_clock_status_t){
+        .rtc_ready = hardware.ready,
+        .source_ready = hardware.source_ready,
+    };
 }
