@@ -3,21 +3,61 @@
 #include "bsp_buzzer.h"
 #include "bsp_time.h"
 
+#include <stddef.h>
+
 static struct {
     bool active;
+    bool muted;
     uint32_t started_ms;
     uint32_t duration_ms;
     uint32_t previous_frequency_hz;
-    uint8_t previous_volume_percent;
 } sound;
 
-bool app_sound_beep(uint32_t frequency_hz, uint8_t volume_percent, uint32_t duration_ms) {
+/**
+ * \brief           Read the application mute preference and the shared buzzer volume
+ * \param[out]      settings: Current settings on success
+ * \return          Whether the settings could be read
+ */
+bool app_sound_get_settings(app_sound_settings_t* settings) {
     bsp_buzzer_status_t status;
 
-    if (duration_ms == 0U ||
+    if (settings == NULL || !bsp_buzzer_get_status(&status)) {
+        return false;
+    }
+    *settings = (app_sound_settings_t){.enabled = !sound.muted, .volume_percent = status.volume_percent};
+    return true;
+}
+
+/**
+ * \brief           Apply the shared volume and mute or unmute application tones
+ * \param[in]       settings: Requested settings
+ * \return          Whether the buzzer accepted the settings
+ */
+bool app_sound_set_settings(const app_sound_settings_t* settings) {
+    if (settings == NULL || !bsp_buzzer_set_volume(settings->volume_percent)) {
+        return false;
+    }
+    sound.muted = !settings->enabled;
+    if (sound.muted || settings->volume_percent == 0U) {
+        app_sound_cancel();
+    }
+    return true;
+}
+
+/**
+ * \brief           Start a timed tone at the configured buzzer volume
+ * \param[in]       frequency_hz: Tone frequency in hertz
+ * \param[in]       duration_ms: Tone duration in milliseconds
+ * \return          Whether the tone started
+ */
+bool app_sound_beep(uint32_t frequency_hz, uint32_t duration_ms) {
+    bsp_buzzer_status_t status;
+
+    if (sound.muted ||
+        duration_ms == 0U ||
         duration_ms > APP_SOUND_MAX_DURATION_MS ||
-        volume_percent > BSP_BUZZER_VOLUME_MAX_PERCENT ||
-        !bsp_buzzer_get_status(&status)) {
+        !bsp_buzzer_get_status(&status) ||
+        status.volume_percent == 0U) {
         return false;
     }
 
@@ -30,13 +70,7 @@ bool app_sound_beep(uint32_t frequency_hz, uint8_t volume_percent, uint32_t dura
         return false;
     }
 
-    if (!bsp_buzzer_set_volume(volume_percent)) {
-        (void)bsp_buzzer_set_frequency(status.frequency_hz);
-        return false;
-    }
-
     if (!bsp_buzzer_set_enabled(true)) {
-        (void)bsp_buzzer_set_volume(status.volume_percent);
         (void)bsp_buzzer_set_frequency(status.frequency_hz);
         return false;
     }
@@ -45,7 +79,6 @@ bool app_sound_beep(uint32_t frequency_hz, uint8_t volume_percent, uint32_t dura
      * Replacing a tone must not overwrite the saved frequency. */
     if (!sound.active) {
         sound.previous_frequency_hz = status.frequency_hz;
-        sound.previous_volume_percent = status.volume_percent;
     }
 
     sound.started_ms = bsp_time_ms();
@@ -66,9 +99,8 @@ void app_sound_cancel(void) {
 
     sound.active = false;
 
-    /* Restore the frequency and volume configured before the tone. */
+    /* Restore the frequency configured before the tone. */
     (void)bsp_buzzer_set_frequency(sound.previous_frequency_hz);
-    (void)bsp_buzzer_set_volume(sound.previous_volume_percent);
 }
 
 void app_sound_process(void) {

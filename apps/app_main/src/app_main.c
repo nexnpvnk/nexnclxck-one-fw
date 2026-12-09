@@ -85,7 +85,7 @@ void app_main(void) {
     }
 
     (void)bsp_i2c_init();
-    (void)app_sound_beep(2800U, 10U, 100U);
+    (void)app_sound_beep(2800U, 100U);
 
     bool display_power_ready = false;
     while (1) {

@@ -32,12 +32,13 @@ the next successful measurement makes them available again.
 
 RIGHT / LEFT steps through available screens and holds the selection for
 10 seconds after the last press, then returns to time and the automatic cycle.
-OK opens settings for time, date, lighting, target voltage and display.
-LEFT / RIGHT select a menu item or change the focused digit, which fades to
-black and brightens again. In the editor, OK advances to the next digit and
-confirms on the last. Holding OK confirms from any digit. FN goes back, and holding FN
-closes the menu and discards the current draft. Application settings stay
-in RAM, and time and date are written to the RTC.
+OK opens settings for time, date, lighting, target voltage, display and sound.
+LEFT / RIGHT select a menu item or move between digits. OK toggles digit
+adjustment, where LEFT / RIGHT change the focused value. The focused digit
+fades to black and brightens over 3 s while selecting and 500 ms while adjusting.
+Holding OK saves the draft. FN goes back, and holding FN closes the menu and
+discards the draft. Application settings stay in RAM, and time and date are
+written to the RTC.
 [Button settings and menu codes](apps/app_display/README.md#меню-настроек)
 
 The configured tube's internal decimal point takes priority for fractional

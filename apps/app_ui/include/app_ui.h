@@ -90,9 +90,10 @@ nixie_status_t app_ui_request_cathode_exercise(void);
  * UI chooses the action and sound. Events are handled even when rendering is
  * unavailable; invalid keys/events and calls before initialization are ignored.
  * LEFT/RIGHT browse normal views. OK opens settings; FN returns to time.
- * In the menu, LEFT/RIGHT choose a group, item or draft value. Short OK advances
- * and confirms the last digit; long OK confirms the entire draft. Short FN goes
- * back, and long FN exits without applying unconfirmed edits. */
+ * In the menu, LEFT/RIGHT choose a group, item or digit. Short OK opens the item
+ * or toggles digit adjustment, where LEFT/RIGHT change the focused value. Long OK
+ * confirms the entire draft. Short FN goes back, and long FN discards the draft
+ * and exits. */
 void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event);
 
 #endif /* APP_UI_H */
