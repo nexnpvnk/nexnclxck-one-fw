@@ -35,7 +35,7 @@ RIGHT / LEFT steps through available screens and holds the selection for
 OK opens settings for time, date, lighting, target voltage, display and sound.
 LEFT / RIGHT select a menu item or move between digits. OK toggles digit
 adjustment, where LEFT / RIGHT change the focused value. The focused digit
-fades to black and brightens over 3 s while selecting and 500 ms while adjusting.
+fades to black and brightens over 1.5 s while selecting and 500 ms while adjusting.
 Holding OK saves the draft. FN goes back, and holding FN closes the menu and
 discards the draft. Application settings stay in RAM, and time and date are
 written to the RTC.

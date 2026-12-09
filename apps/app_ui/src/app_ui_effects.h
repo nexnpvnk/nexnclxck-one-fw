@@ -7,7 +7,6 @@
 #define APP_UI_TIME_HM_DIGITS  (2U * APP_UI_DIGITS_PER_PAIR)
 #define APP_UI_TIME_HMS_DIGITS (3U * APP_UI_DIGITS_PER_PAIR)
 #define APP_UI_POLL_MS         20U
-#define APP_UI_BREATHE_FAST_MS 500U
 
 /* Numeric screen ID is used only to detect view changes. */
 nixie_status_t app_ui_effect_present(
@@ -18,6 +17,6 @@ nixie_status_t app_ui_effect_present(
     bool* temporary
 );
 void app_ui_effect_reset(void);
-uint8_t app_ui_breathe_attenuation(uint32_t elapsed_ms, uint32_t cycle_ms);
+uint8_t app_ui_fade_attenuation(uint32_t distance_ms, uint32_t half_ms, uint32_t dark_half_ms);
 
 #endif /* APP_UI_EFFECTS_H */

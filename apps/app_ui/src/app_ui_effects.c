@@ -23,9 +23,8 @@
 #define SHUFFLE_SAMPLE_SHIFT  16U
 
 const char* const app_ui_effect_names[APP_UI_EFFECT_COUNT] = {
-    "normal",     "fade",      "crossfade", "roll",   "depth",  "scrollback", "slot",
-    "cascade",    "hybrid",    "wipe",      "wave",   "train",  "rubber",     "gates",
-    "highlights", "evaporate", "blackout",  "glitch", "random", "cycle",      "breathe",
+    "normal", "fade",  "crossfade", "roll",  "depth",      "scrollback", "slot",     "cascade", "hybrid", "wipe",
+    "wave",   "train", "rubber",    "gates", "highlights", "evaporate",  "blackout", "glitch",  "random", "cycle",
 };
 
 const char* const app_ui_points_names[APP_UI_POINTS_COUNT] = {
@@ -97,7 +96,7 @@ void app_ui_effect_reset(void) {
  * \param[in]       dark_half_ms: Half of the dark hold, strictly less than `half_ms`
  * \return          Attenuation from `255` (dark) to `0` (full)
  */
-static uint8_t prv_fade_attenuation(uint32_t distance_ms, uint32_t half_ms, uint32_t dark_half_ms) {
+uint8_t app_ui_fade_attenuation(uint32_t distance_ms, uint32_t half_ms, uint32_t dark_half_ms) {
     uint32_t ramp_ms = half_ms - dark_half_ms;
     uint32_t ramp_squared = ramp_ms * ramp_ms;
     uint32_t lit_ms;
@@ -107,20 +106,6 @@ static uint8_t prv_fade_attenuation(uint32_t distance_ms, uint32_t half_ms, uint
     }
     lit_ms = distance_ms - dark_half_ms;
     return (uint8_t)(UINT8_MAX - (lit_ms * lit_ms * UINT8_MAX + ramp_squared / 2U) / ramp_squared);
-}
-
-/**
- * \brief           Calculate one repeating full-to-dark-to-full cycle
- * \param[in]       elapsed_ms: Time since the effect or focus started
- * \param[in]       cycle_ms: Even cycle duration with room for two ramps and a dark hold
- * \return          Attenuation to apply to the selected anode or anodes
- */
-uint8_t app_ui_breathe_attenuation(uint32_t elapsed_ms, uint32_t cycle_ms) {
-    uint32_t half_ms = cycle_ms / 2U;
-    uint32_t phase = elapsed_ms % cycle_ms;
-    uint32_t distance_ms = phase < half_ms ? half_ms - phase : phase - half_ms;
-
-    return prv_fade_attenuation(distance_ms, half_ms, APP_UI_POLL_MS);
 }
 
 /**
@@ -358,7 +343,7 @@ static bool prv_render(
         }
         fading_out = elapsed < FADE_HALF_MS;
         distance_ms = fading_out ? FADE_HALF_MS - elapsed : elapsed - FADE_HALF_MS;
-        dim = prv_fade_attenuation(distance_ms, FADE_HALF_MS, APP_UI_POLL_MS);
+        dim = app_ui_fade_attenuation(distance_ms, FADE_HALF_MS, APP_UI_POLL_MS);
 
         for (uint8_t idx = 0U; idx < count; ++idx) {
             uint8_t element = digits[idx];
@@ -373,29 +358,20 @@ static bool prv_render(
         }
         return true;
     }
-    if (mode == APP_UI_EFFECT_BLACKOUT || mode == APP_UI_EFFECT_BREATHE) {
-        bool blackout = mode == APP_UI_EFFECT_BLACKOUT;
+    if (mode == APP_UI_EFFECT_BLACKOUT) {
         bool active = false;
-        uint8_t dim;
 
-        if (elapsed >= (blackout ? BLACKOUT_STEPS * TRANSITION_STEP_MS : APP_UI_BREATHE_FAST_MS)) {
+        if (tick >= BLACKOUT_STEPS) {
             return false;
         }
-        dim = blackout ? 0U : app_ui_breathe_attenuation(elapsed, APP_UI_BREATHE_FAST_MS);
         for (uint8_t idx = 0U; idx < count; ++idx) {
             uint8_t element = digits[idx];
-            uint8_t next = target->symbols[element];
 
-            if (next == transition.from[element] || (!blackout && next >= NIXIE_DIGIT_COUNT)) {
-                continue;
-            }
-            if (blackout) {
+            if (target->symbols[element] != transition.from[element]) {
                 frame->symbols[element] = NIXIE_SYMBOL_BLANK;
                 frame->dot_elements &= (uint16_t)~(1U << element);
-            } else {
-                frame->attenuation[profile->board.elements[element].anode_channel] = dim;
+                active = true;
             }
-            active = true;
         }
         return active;
     }
@@ -485,7 +461,7 @@ static void prv_points(app_display_frame_t* frame, const app_display_profile_t* 
     if (mode == APP_UI_POINTS_PULSE) {
         uint32_t rising_ms = cycle_ms < POINT_CYCLE_MS / 2U ? cycle_ms : POINT_CYCLE_MS - cycle_ms;
 
-        attenuation = prv_fade_attenuation(rising_ms, POINT_CYCLE_MS / 2U, 0U);
+        attenuation = app_ui_fade_attenuation(rising_ms, POINT_CYCLE_MS / 2U, 0U);
     }
 
     frame->blink_elements = 0U;
@@ -539,10 +515,9 @@ nixie_status_t app_ui_effect_present(
             prv_shuffle(layout->digit_count, now);
             sample = transition.random >> SHUFFLE_SAMPLE_SHIFT;
             if (mode == APP_UI_EFFECT_RANDOM || mode == APP_UI_EFFECT_CYCLE) {
-                const uint32_t consecutive = APP_UI_EFFECT_GLITCH - APP_UI_EFFECT_FADE + 1U;
-                uint32_t index = (mode == APP_UI_EFFECT_RANDOM ? sample : transition.cycle++) % (consecutive + 1U);
+                uint32_t index = mode == APP_UI_EFFECT_RANDOM ? sample : transition.cycle++;
 
-                mode = index == consecutive ? APP_UI_EFFECT_BREATHE : (uint8_t)(APP_UI_EFFECT_FADE + index);
+                mode = (uint8_t)(APP_UI_EFFECT_FADE + index % (APP_UI_EFFECT_GLITCH - APP_UI_EFFECT_FADE + 1U));
             } else if (mode == APP_UI_EFFECT_GLITCH && sample % GLITCH_CHANCE_DIVISOR != 0U) {
                 mode = APP_UI_EFFECT_NORMAL;
             }
@@ -552,7 +527,6 @@ nixie_status_t app_ui_effect_present(
                 transition.keep_points =
                     mode == APP_UI_EFFECT_BLACKOUT ||
                     mode == APP_UI_EFFECT_GLITCH ||
-                    mode == APP_UI_EFFECT_BREATHE ||
                     (time_view && view == transition.view);
                 transition.started_ms = now;
             }

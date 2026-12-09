@@ -27,7 +27,8 @@ _Static_assert(
 
 #define APP_UI_MENU_TIMEOUT_MS      30000U
 #define APP_UI_MENU_REPEAT_DELAY_MS 400U
-#define APP_UI_MENU_BREATH_SLOW_MS  3000U
+#define APP_UI_MENU_FADE_FAST_MS    500U
+#define APP_UI_MENU_FADE_SLOW_MS    1500U
 #define APP_UI_MENU_ERROR_MS        800U
 
 #define APP_UI_BEEP_FREQ_HZ         2800U
@@ -1095,12 +1096,15 @@ static bool prv_run_cathode_exercise(uint32_t now) {
 }
 
 /**
- * \brief           Render the current menu level and breathe its focused digit
+ * \brief           Render the current menu level and fade its focused digit
  * \param[in]       now: Monotonic time in milliseconds
  */
 static void prv_show_menu(uint32_t now) {
     app_display_frame_t frame = {.element_count = board->element_count, .use_profile_output = true};
     uint32_t cycle_ms;
+    uint32_t half_ms;
+    uint32_t phase;
+    uint32_t distance_ms;
     uint8_t focus = layout->digit_count - 1U;
     uint8_t anode;
 
@@ -1150,10 +1154,13 @@ static void prv_show_menu(uint32_t now) {
             }
         }
     }
-    cycle_ms = menu.level == MENU_ADJUST_DIGIT ? APP_UI_BREATHE_FAST_MS : APP_UI_MENU_BREATH_SLOW_MS;
+    cycle_ms = menu.level == MENU_ADJUST_DIGIT ? APP_UI_MENU_FADE_FAST_MS : APP_UI_MENU_FADE_SLOW_MS;
+    half_ms = cycle_ms / 2U;
+    phase = (uint32_t)(now - menu.focus_ms) % cycle_ms;
+    distance_ms = phase < half_ms ? half_ms - phase : phase - half_ms;
     anode = board->elements[layout->digits[focus]].anode_channel;
 
-    frame.attenuation[anode] = app_ui_breathe_attenuation(now - menu.focus_ms, cycle_ms);
+    frame.attenuation[anode] = app_ui_fade_attenuation(distance_ms, half_ms, APP_UI_POLL_MS);
     prv_present_view(&frame);
 }
 
