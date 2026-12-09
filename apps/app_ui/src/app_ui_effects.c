@@ -5,26 +5,27 @@
 #include <stddef.h>
 #include <string.h>
 
-#define TRANSITION_STEP_MS   40U
-#define CROSSFADE_MS         240U
-#define FADE_RAMP_MS         160U
-#define FADE_HALF_MS         (FADE_RAMP_MS + APP_UI_POLL_MS)
-#define FADE_MS              (2U * FADE_HALF_MS)
-#define BLACKOUT_STEPS       2U
-#define GLITCH_STEPS         5U
-#define CASCADE_DIGIT_OFFSET 3U
-#define CASCADE_STOP_STAGGER 2U
-#define CASCADE_SLOWDOWN     2U
-#define POINT_CYCLE_MS       1000U
-#define POINT_PHASE_COUNT    8U
-#define POINT_PHASE_MS       (POINT_CYCLE_MS / POINT_PHASE_COUNT)
-#define SHUFFLE_MULTIPLIER   1664525UL
-#define SHUFFLE_INCREMENT    1013904223UL
-#define SHUFFLE_SAMPLE_SHIFT 16U
+#define TRANSITION_STEP_MS    40U
+#define CROSSFADE_MS          240U
+#define FADE_RAMP_MS          160U
+#define FADE_HALF_MS          (FADE_RAMP_MS + APP_UI_POLL_MS)
+#define FADE_MS               (2U * FADE_HALF_MS)
+#define BLACKOUT_STEPS        2U
+#define GLITCH_CHANCE_DIVISOR 16U
+#define CASCADE_DIGIT_OFFSET  3U
+#define CASCADE_STOP_STAGGER  2U
+#define CASCADE_SLOWDOWN      2U
+#define POINT_CYCLE_MS        1000U
+#define POINT_PHASE_COUNT     8U
+#define POINT_PHASE_MS        (POINT_CYCLE_MS / POINT_PHASE_COUNT)
+#define SHUFFLE_MULTIPLIER    1664525UL
+#define SHUFFLE_INCREMENT     1013904223UL
+#define SHUFFLE_SAMPLE_SHIFT  16U
 
 const char* const app_ui_effect_names[APP_UI_EFFECT_COUNT] = {
-    "normal", "fade",  "crossfade", "roll",  "depth",      "scrollback", "slot",     "cascade", "hybrid", "wipe",
-    "wave",   "train", "rubber",    "gates", "highlights", "evaporate",  "blackout", "glitch",  "random", "cycle",
+    "normal",     "fade",      "crossfade", "roll",   "depth",  "scrollback", "slot",
+    "cascade",    "hybrid",    "wipe",      "wave",   "train",  "rubber",     "gates",
+    "highlights", "evaporate", "blackout",  "glitch", "random", "cycle",      "breathe",
 };
 
 const char* const app_ui_points_names[APP_UI_POINTS_COUNT] = {
@@ -54,7 +55,7 @@ static struct {
     uint8_t view;
     uint8_t mode;
     uint8_t cycle;
-    bool keep_clock_points;
+    bool keep_points;
     bool ready;
 } transition;
 
@@ -96,7 +97,7 @@ void app_ui_effect_reset(void) {
  * \param[in]       dark_half_ms: Half of the dark hold, strictly less than `half_ms`
  * \return          Attenuation from `255` (dark) to `0` (full)
  */
-uint8_t app_ui_fade_attenuation(uint32_t distance_ms, uint32_t half_ms, uint32_t dark_half_ms) {
+static uint8_t prv_fade_attenuation(uint32_t distance_ms, uint32_t half_ms, uint32_t dark_half_ms) {
     uint32_t ramp_ms = half_ms - dark_half_ms;
     uint32_t ramp_squared = ramp_ms * ramp_ms;
     uint32_t lit_ms;
@@ -106,6 +107,20 @@ uint8_t app_ui_fade_attenuation(uint32_t distance_ms, uint32_t half_ms, uint32_t
     }
     lit_ms = distance_ms - dark_half_ms;
     return (uint8_t)(UINT8_MAX - (lit_ms * lit_ms * UINT8_MAX + ramp_squared / 2U) / ramp_squared);
+}
+
+/**
+ * \brief           Calculate one repeating full-to-dark-to-full cycle
+ * \param[in]       elapsed_ms: Time since the effect or focus started
+ * \param[in]       cycle_ms: Even cycle duration with room for two ramps and a dark hold
+ * \return          Attenuation to apply to the selected anode or anodes
+ */
+uint8_t app_ui_breathe_attenuation(uint32_t elapsed_ms, uint32_t cycle_ms) {
+    uint32_t half_ms = cycle_ms / 2U;
+    uint32_t phase = elapsed_ms % cycle_ms;
+    uint32_t distance_ms = phase < half_ms ? half_ms - phase : phase - half_ms;
+
+    return prv_fade_attenuation(distance_ms, half_ms, APP_UI_POLL_MS);
 }
 
 /**
@@ -343,7 +358,7 @@ static bool prv_render(
         }
         fading_out = elapsed < FADE_HALF_MS;
         distance_ms = fading_out ? FADE_HALF_MS - elapsed : elapsed - FADE_HALF_MS;
-        dim = app_ui_fade_attenuation(distance_ms, FADE_HALF_MS, APP_UI_POLL_MS);
+        dim = prv_fade_attenuation(distance_ms, FADE_HALF_MS, APP_UI_POLL_MS);
 
         for (uint8_t idx = 0U; idx < count; ++idx) {
             uint8_t element = digits[idx];
@@ -358,18 +373,54 @@ static bool prv_render(
         }
         return true;
     }
-    if (mode == APP_UI_EFFECT_BLACKOUT || mode == APP_UI_EFFECT_GLITCH) {
-        if (tick >= (mode == APP_UI_EFFECT_BLACKOUT ? BLACKOUT_STEPS : GLITCH_STEPS)) {
+    if (mode == APP_UI_EFFECT_BLACKOUT || mode == APP_UI_EFFECT_BREATHE) {
+        bool blackout = mode == APP_UI_EFFECT_BLACKOUT;
+        bool active = false;
+        uint8_t dim;
+
+        if (elapsed >= (blackout ? BLACKOUT_STEPS * TRANSITION_STEP_MS : APP_UI_BREATHE_FAST_MS)) {
             return false;
         }
-        if (mode == APP_UI_EFFECT_BLACKOUT) {
-            for (uint8_t idx = 0U; idx < count; ++idx) {
-                frame->symbols[digits[idx]] = NIXIE_SYMBOL_BLANK;
+        dim = blackout ? 0U : app_ui_breathe_attenuation(elapsed, APP_UI_BREATHE_FAST_MS);
+        for (uint8_t idx = 0U; idx < count; ++idx) {
+            uint8_t element = digits[idx];
+            uint8_t next = target->symbols[element];
+
+            if (next == transition.from[element] || (!blackout && next >= NIXIE_DIGIT_COUNT)) {
+                continue;
             }
-        } else if ((tick & 1U) == 0U) {
-            frame->symbols[digits[transition.order[0]]] = (uint8_t)((transition.random + tick) % NIXIE_DIGIT_COUNT);
+            if (blackout) {
+                frame->symbols[element] = NIXIE_SYMBOL_BLANK;
+                frame->dot_elements &= (uint16_t)~(1U << element);
+            } else {
+                frame->attenuation[profile->board.elements[element].anode_channel] = dim;
+            }
+            active = true;
         }
-        return true;
+        return active;
+    }
+    if (mode == APP_UI_EFFECT_GLITCH) {
+        if (tick != 0U) {
+            return false;
+        }
+        /* The shuffled order chooses one of the changing numeric positions. */
+        for (uint8_t idx = 0U; idx < count; ++idx) {
+            uint8_t element = digits[transition.order[idx]];
+            uint8_t old = transition.from[element];
+            uint8_t next = target->symbols[element];
+            uint8_t replacement;
+
+            if (old == next || next >= NIXIE_DIGIT_COUNT) {
+                continue;
+            }
+            replacement = (uint8_t)(transition.random % NIXIE_DIGIT_COUNT);
+            while (replacement == old || replacement == next) {
+                replacement = (uint8_t)((replacement + 1U) % NIXIE_DIGIT_COUNT);
+            }
+            frame->symbols[element] = replacement;
+            return true;
+        }
+        return false;
     }
 
     /* A wipe substitutes one position at a time; the other modes add blanking. */
@@ -434,7 +485,7 @@ static void prv_points(app_display_frame_t* frame, const app_display_profile_t* 
     if (mode == APP_UI_POINTS_PULSE) {
         uint32_t rising_ms = cycle_ms < POINT_CYCLE_MS / 2U ? cycle_ms : POINT_CYCLE_MS - cycle_ms;
 
-        attenuation = app_ui_fade_attenuation(rising_ms, POINT_CYCLE_MS / 2U, 0U);
+        attenuation = prv_fade_attenuation(rising_ms, POINT_CYCLE_MS / 2U, 0U);
     }
 
     frame->blink_elements = 0U;
@@ -482,19 +533,29 @@ nixie_status_t app_ui_effect_present(
             changed = target->symbols[element] != transition.previous[element];
         }
         if (changed) {
+            uint32_t sample;
             uint8_t mode = settings.effect;
 
             prv_shuffle(layout->digit_count, now);
+            sample = transition.random >> SHUFFLE_SAMPLE_SHIFT;
             if (mode == APP_UI_EFFECT_RANDOM || mode == APP_UI_EFFECT_CYCLE) {
-                uint32_t index =
-                    mode == APP_UI_EFFECT_RANDOM ? transition.random >> SHUFFLE_SAMPLE_SHIFT : transition.cycle++;
+                const uint32_t consecutive = APP_UI_EFFECT_GLITCH - APP_UI_EFFECT_FADE + 1U;
+                uint32_t index = (mode == APP_UI_EFFECT_RANDOM ? sample : transition.cycle++) % (consecutive + 1U);
 
-                mode = APP_UI_EFFECT_FADE + index % (APP_UI_EFFECT_GLITCH - APP_UI_EFFECT_FADE + 1U);
+                mode = index == consecutive ? APP_UI_EFFECT_BREATHE : (uint8_t)(APP_UI_EFFECT_FADE + index);
+            } else if (mode == APP_UI_EFFECT_GLITCH && sample % GLITCH_CHANCE_DIVISOR != 0U) {
+                mode = APP_UI_EFFECT_NORMAL;
             }
-            memcpy(transition.from, transition.previous, sizeof(transition.from));
-            transition.mode = mode;
-            transition.keep_clock_points = time_view && view == transition.view;
-            transition.started_ms = now;
+            if (mode != APP_UI_EFFECT_NORMAL) {
+                memcpy(transition.from, transition.previous, sizeof(transition.from));
+                transition.mode = mode;
+                transition.keep_points =
+                    mode == APP_UI_EFFECT_BLACKOUT ||
+                    mode == APP_UI_EFFECT_GLITCH ||
+                    mode == APP_UI_EFFECT_BREATHE ||
+                    (time_view && view == transition.view);
+                transition.started_ms = now;
+            }
         }
     }
     if (transition.mode != APP_UI_EFFECT_NORMAL) {
@@ -502,7 +563,7 @@ nixie_status_t app_ui_effect_present(
         if (!active) {
             frame = *target;
             transition.mode = APP_UI_EFFECT_NORMAL;
-        } else if (!transition.keep_clock_points) {
+        } else if (!transition.keep_points) {
             frame.dot_elements = 0U;
             frame.blink_elements = 0U;
             for (uint8_t idx = 0U; idx < APP_DISPLAY_POINT_COUNT; ++idx) {
@@ -514,7 +575,7 @@ nixie_status_t app_ui_effect_present(
             }
         }
     }
-    if (!active || transition.keep_clock_points) {
+    if (!active || transition.keep_points) {
         prv_points(&frame, profile, now);
     }
     if (frame.blend != 0U) {

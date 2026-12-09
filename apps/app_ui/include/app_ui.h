@@ -38,6 +38,7 @@ typedef enum {
     APP_UI_EFFECT_GLITCH,
     APP_UI_EFFECT_RANDOM,
     APP_UI_EFFECT_CYCLE,
+    APP_UI_EFFECT_BREATHE,
     APP_UI_EFFECT_COUNT,
 } app_ui_effect_t;
 
