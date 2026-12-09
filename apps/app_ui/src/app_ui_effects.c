@@ -12,9 +12,6 @@
 #define FADE_MS               (2U * FADE_HALF_MS)
 #define BLACKOUT_STEPS        2U
 #define GLITCH_CHANCE_DIVISOR 16U
-#define CASCADE_DIGIT_OFFSET  3U
-#define CASCADE_STOP_STAGGER  2U
-#define CASCADE_SLOWDOWN      2U
 #define POINT_CYCLE_MS        1000U
 #define POINT_PHASE_COUNT     8U
 #define POINT_PHASE_MS        (POINT_CYCLE_MS / POINT_PHASE_COUNT)
@@ -23,8 +20,24 @@
 #define SHUFFLE_SAMPLE_SHIFT  16U
 
 const char* const app_ui_effect_names[APP_UI_EFFECT_COUNT] = {
-    "normal", "fade",  "crossfade", "roll",  "depth",      "scrollback", "slot",     "cascade", "hybrid", "wipe",
-    "wave",   "train", "rubber",    "gates", "highlights", "evaporate",  "blackout", "glitch",  "random", "cycle",
+    "normal",
+    "fade",
+    "crossfade",
+    "roll",
+    "depth",
+    "scrollback",
+    "slot",
+    "hybrid",
+    "wipe",
+    "wave",
+    "train",
+    "rubber",
+    "gates",
+    "evaporate",
+    "blackout",
+    "glitch",
+    "random",
+    "cycle",
 };
 
 const char* const app_ui_points_names[APP_UI_POINTS_COUNT] = {
@@ -155,17 +168,8 @@ static bool prv_roll(app_display_frame_t* frame, const app_display_profile_t* pr
     const uint8_t* digits = layout->digits;
     uint8_t count = layout->digit_count;
     const uint8_t* depth = mode == APP_UI_EFFECT_DEPTH ? profile->digit_depth_order : NULL;
-    uint8_t cascade_digit = 0U;
     bool active = false;
 
-    if (mode == APP_UI_EFFECT_CASCADE) {
-        if (tick >= NIXIE_DIGIT_COUNT) {
-            tick = NIXIE_DIGIT_COUNT + (tick - NIXIE_DIGIT_COUNT) / CASCADE_SLOWDOWN;
-        }
-        uint32_t phase = tick % NIXIE_DIGIT_COUNT;
-
-        cascade_digit = phase == 0U ? 0U : NIXIE_DIGIT_COUNT - phase;
-    }
     for (uint8_t idx = 0U; idx < count; ++idx) {
         uint8_t element = digits[idx];
         uint8_t old = transition.from[element];
@@ -173,18 +177,6 @@ static bool prv_roll(app_display_frame_t* frame, const app_display_profile_t* pr
         uint8_t start;
         int32_t distance;
 
-        if (mode == APP_UI_EFFECT_CASCADE) {
-            /* The first ten steps turn each reel once, then stop from left to right. */
-            if (tick < NIXIE_DIGIT_COUNT + CASCADE_STOP_STAGGER * idx) {
-                frame->symbols[element] = cascade_digit;
-                active = true;
-            }
-            cascade_digit += CASCADE_DIGIT_OFFSET;
-            if (cascade_digit >= NIXIE_DIGIT_COUNT) {
-                cascade_digit -= NIXIE_DIGIT_COUNT;
-            }
-            continue;
-        }
         if (next >= NIXIE_DIGIT_COUNT ||
             old == next ||
             ((mode == APP_UI_EFFECT_SCROLLBACK || mode == APP_UI_EFFECT_HYBRID) && next != 0U)) {
@@ -318,7 +310,7 @@ static bool prv_render(
     uint8_t mode = transition.mode;
     uint32_t tick = elapsed / TRANSITION_STEP_MS;
 
-    if (mode >= APP_UI_EFFECT_ROLL && mode <= APP_UI_EFFECT_CASCADE) {
+    if (mode >= APP_UI_EFFECT_ROLL && mode <= APP_UI_EFFECT_SLOT) {
         return prv_roll(frame, profile, mode, tick);
     }
     if (mode >= APP_UI_EFFECT_TRAIN && mode <= APP_UI_EFFECT_GATES) {
@@ -404,13 +396,11 @@ static bool prv_render(
         return false;
     }
     for (uint8_t idx = 0U; idx < count; ++idx) {
-        uint8_t position =
-            (mode == APP_UI_EFFECT_HIGHLIGHTS || mode == APP_UI_EFFECT_EVAPORATE) ? transition.order[idx] : idx;
+        uint8_t position = mode == APP_UI_EFFECT_EVAPORATE ? transition.order[idx] : idx;
         uint8_t element = digits[position];
-        uint32_t hide = mode == APP_UI_EFFECT_HIGHLIGHTS ? 2U * idx : idx;
-        uint32_t show = mode == APP_UI_EFFECT_WIPE ? hide : mode == APP_UI_EFFECT_HIGHLIGHTS ? hide + 1U : count + idx;
+        uint32_t show = mode == APP_UI_EFFECT_WIPE ? idx : count + idx;
 
-        if (tick < hide) {
+        if (tick < idx) {
             frame->symbols[element] = transition.from[element];
         } else if (tick < show) {
             frame->symbols[element] = NIXIE_SYMBOL_BLANK;
