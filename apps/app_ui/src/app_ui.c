@@ -53,21 +53,27 @@ typedef enum {
 } menu_level_t;
 
 typedef enum {
+    MENU_DISPLAY,
+    MENU_LIGHT,
     MENU_TIME,
     MENU_DATE,
-    MENU_LIGHT,
     MENU_VOLTAGE,
-    MENU_DISPLAY,
     MENU_SOUND,
     MENU_GROUP_COUNT,
 } menu_group_t;
 
 typedef enum {
-    SETTING_LIGHT_EFFECT,
+    SETTING_DISPLAY_BRIGHTNESS,
+    SETTING_DISPLAY_EFFECT,
+    SETTING_DISPLAY_POINTS,
+    SETTING_DISPLAY_EXERCISE,
+    SETTING_DISPLAY_REFRESH,
+    SETTING_DISPLAY_BLANKING,
     SETTING_LIGHT_BRIGHTNESS,
-    SETTING_LIGHT_SPEED,
+    SETTING_LIGHT_EFFECT,
     SETTING_LIGHT_PRIMARY,
     SETTING_LIGHT_SECONDARY,
+    SETTING_LIGHT_SPEED,
     SETTING_LIGHT_PRIMARY_RED,
     SETTING_LIGHT_PRIMARY_GREEN,
     SETTING_LIGHT_PRIMARY_BLUE,
@@ -75,12 +81,6 @@ typedef enum {
     SETTING_LIGHT_SECONDARY_GREEN,
     SETTING_LIGHT_SECONDARY_BLUE,
     SETTING_VOLTAGE,
-    SETTING_DISPLAY_BRIGHTNESS,
-    SETTING_DISPLAY_REFRESH,
-    SETTING_DISPLAY_BLANKING,
-    SETTING_DISPLAY_EFFECT,
-    SETTING_DISPLAY_POINTS,
-    SETTING_DISPLAY_EXERCISE,
     SETTING_SOUND_ENABLED,
     SETTING_SOUND_VOLUME,
     SETTING_COUNT,
@@ -96,9 +96,9 @@ static const struct {
     uint8_t first;
     uint8_t count; /* Zero when the group opens directly in its editor. */
 } menu_items[MENU_GROUP_COUNT] = {
-    [MENU_LIGHT] = {SETTING_LIGHT_EFFECT, SETTING_LIGHT_SECONDARY_BLUE - SETTING_LIGHT_EFFECT + 1U},
+    [MENU_DISPLAY] = {SETTING_DISPLAY_BRIGHTNESS, SETTING_DISPLAY_BLANKING - SETTING_DISPLAY_BRIGHTNESS + 1U},
+    [MENU_LIGHT] = {SETTING_LIGHT_BRIGHTNESS, SETTING_LIGHT_SECONDARY_BLUE - SETTING_LIGHT_BRIGHTNESS + 1U},
     [MENU_VOLTAGE] = {SETTING_VOLTAGE, 0U},
-    [MENU_DISPLAY] = {SETTING_DISPLAY_BRIGHTNESS, SETTING_DISPLAY_EXERCISE - SETTING_DISPLAY_BRIGHTNESS + 1U},
     [MENU_SOUND] = {SETTING_SOUND_ENABLED, SETTING_SOUND_VOLUME - SETTING_SOUND_ENABLED + 1U},
 };
 
@@ -124,11 +124,17 @@ static const ledfx_rgb_t light_palette[] = {
 #define APP_UI_LIGHT_COLOR_COUNT (sizeof(light_palette) / sizeof(light_palette[0]))
 
 static const setting_range_t setting_ranges[SETTING_COUNT] = {
-    [SETTING_LIGHT_EFFECT] = {0U, LEDFX_EFFECT_COUNT - 1U, 0U},
+    [SETTING_DISPLAY_BRIGHTNESS] = {0U, NIXIE_BRIGHTNESS_MAX, 4U},
+    [SETTING_DISPLAY_EFFECT] = {0U, APP_UI_EFFECT_COUNT - 1U, 0U},
+    [SETTING_DISPLAY_POINTS] = {0U, APP_UI_POINTS_COUNT - 1U, 0U},
+    [SETTING_DISPLAY_EXERCISE] = {0U, APP_UI_EXERCISE_COUNT - 1U, 0U},
+    [SETTING_DISPLAY_REFRESH] = {APP_DISPLAY_REFRESH_RATE_MIN_HZ, APP_DISPLAY_REFRESH_RATE_MAX_HZ, 3U},
+    [SETTING_DISPLAY_BLANKING] = {0U, UINT16_MAX, 5U},
     [SETTING_LIGHT_BRIGHTNESS] = {0U, UINT8_MAX, 3U},
-    [SETTING_LIGHT_SPEED] = {0U, UINT8_MAX, 3U},
+    [SETTING_LIGHT_EFFECT] = {0U, LEDFX_EFFECT_COUNT - 1U, 0U},
     [SETTING_LIGHT_PRIMARY] = {1U, APP_UI_LIGHT_COLOR_COUNT, 0U},
     [SETTING_LIGHT_SECONDARY] = {1U, APP_UI_LIGHT_COLOR_COUNT, 0U},
+    [SETTING_LIGHT_SPEED] = {0U, UINT8_MAX, 3U},
     [SETTING_LIGHT_PRIMARY_RED] = {0U, UINT8_MAX, 3U},
     [SETTING_LIGHT_PRIMARY_GREEN] = {0U, UINT8_MAX, 3U},
     [SETTING_LIGHT_PRIMARY_BLUE] = {0U, UINT8_MAX, 3U},
@@ -136,12 +142,6 @@ static const setting_range_t setting_ranges[SETTING_COUNT] = {
     [SETTING_LIGHT_SECONDARY_GREEN] = {0U, UINT8_MAX, 3U},
     [SETTING_LIGHT_SECONDARY_BLUE] = {0U, UINT8_MAX, 3U},
     [SETTING_VOLTAGE] = {APP_HV_MIN_VOLTAGE_V, APP_HV_MAX_VOLTAGE_V, 3U},
-    [SETTING_DISPLAY_BRIGHTNESS] = {0U, NIXIE_BRIGHTNESS_MAX, 4U},
-    [SETTING_DISPLAY_REFRESH] = {APP_DISPLAY_REFRESH_RATE_MIN_HZ, APP_DISPLAY_REFRESH_RATE_MAX_HZ, 3U},
-    [SETTING_DISPLAY_BLANKING] = {0U, UINT16_MAX, 5U},
-    [SETTING_DISPLAY_EFFECT] = {0U, APP_UI_EFFECT_COUNT - 1U, 0U},
-    [SETTING_DISPLAY_POINTS] = {0U, APP_UI_POINTS_COUNT - 1U, 0U},
-    [SETTING_DISPLAY_EXERCISE] = {0U, APP_UI_EXERCISE_COUNT - 1U, 0U},
     [SETTING_SOUND_ENABLED] = {0U, 1U, 0U},
     [SETTING_SOUND_VOLUME] = {0U, 100U, 3U},
 };
@@ -382,6 +382,14 @@ static setting_id_t prv_menu_setting(void) {
 }
 
 /**
+ * \brief           Identify groups edited as RTC fields
+ * \return          `true` for the time and date groups.
+ */
+static bool prv_menu_is_calendar(void) {
+    return menu.group == MENU_TIME || menu.group == MENU_DATE;
+}
+
+/**
  * \brief           Determine which color slot a lighting item edits
  * \param[in]       id: Setting ID in the lighting group
  * \return          The edited color slot, or no color preview
@@ -522,7 +530,7 @@ static nixie_status_t prv_menu_access(bool write) {
     uint16_t* value = &menu.draft[0];
     setting_id_t id = prv_menu_setting();
 
-    if (menu.group <= MENU_DATE) {
+    if (prv_menu_is_calendar()) {
         return prv_menu_clock_access(write);
     }
     if (menu.group == MENU_LIGHT) {
@@ -557,7 +565,7 @@ static nixie_status_t prv_menu_access(bool write) {
         *value = status.target_v;
         return NIXIE_OK;
     }
-    if (id <= SETTING_DISPLAY_BLANKING) {
+    if (id == SETTING_DISPLAY_BRIGHTNESS || id == SETTING_DISPLAY_REFRESH || id == SETTING_DISPLAY_BLANKING) {
         app_display_status_t status;
         uint16_t* field;
 
@@ -593,7 +601,7 @@ static nixie_status_t prv_menu_access(bool write) {
  * \return          Six clock digits, the scalar width, or one choice cursor
  */
 static uint8_t prv_menu_cursor_count(void) {
-    if (menu.group <= MENU_DATE) {
+    if (prv_menu_is_calendar()) {
         return APP_UI_TIME_HMS_DIGITS;
     }
     uint8_t digits = setting_ranges[prv_menu_setting()].digits;
@@ -626,6 +634,7 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
     uint16_t* value = &menu.draft[0];
     uint16_t next;
     uint8_t digit_pos = menu.cursor;
+    bool calendar;
 
     if (menu.saving) {
         return;
@@ -650,7 +659,8 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
         }
         return;
     }
-    if (menu.group <= MENU_DATE) {
+    calendar = prv_menu_is_calendar();
+    if (calendar) {
         uint8_t field = digit_pos / APP_UI_DIGITS_PER_PAIR;
 
         digit_pos %= APP_UI_DIGITS_PER_PAIR;
@@ -677,7 +687,7 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
     } else {
         uint32_t place = decimal_places[range.digits - digit_pos - 1U];
 
-        if (menu.group > MENU_DATE) {
+        if (!calendar) {
             int32_t step = (int32_t)place;
             int32_t candidate = (int32_t)*value + (direction > 0 ? step : -step);
 
@@ -751,7 +761,7 @@ static void prv_menu_ok(uint32_t now) {
     menu.focus_ms = now;
     if (menu.level == MENU_CLOSED) {
         menu.level = MENU_GROUPS;
-        menu.group = MENU_TIME;
+        menu.group = MENU_DISPLAY;
         menu.activity_ms = now;
         menu.error = false;
         return;
@@ -1161,7 +1171,7 @@ static void prv_show_menu(uint32_t now) {
         frame.symbols[layout->digits[0]] = (uint8_t)(menu.group + 1U);
         prv_put_pair(frame.symbols, layout->digit_count - APP_UI_DIGITS_PER_PAIR, menu.item + 1U);
         prv_set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_BOTTOM);
-    } else if (menu.group <= MENU_DATE) {
+    } else if (prv_menu_is_calendar()) {
         uint8_t start = menu.cursor >= layout->digit_count ? 1U : 0U;
 
         for (uint8_t idx = 0U; idx < layout->digit_count; idx += APP_UI_DIGITS_PER_PAIR) {
