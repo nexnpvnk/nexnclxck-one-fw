@@ -15,7 +15,6 @@
 #define APP_UI_TIME_MS             40000U
 #define APP_UI_INFO_MS             5000U
 #define APP_UI_MANUAL_MS           10000U
-#define APP_UI_POLL_MS             20U
 
 #define APP_UI_CATHODE_INTERVAL_MS 300000U
 #define APP_UI_CATHODE_POLL_MS     10U
@@ -26,14 +25,14 @@ _Static_assert(
     "Cathode exercise must fit the time screen"
 );
 
-#define APP_UI_MENU_TIMEOUT_MS          30000U
-#define APP_UI_MENU_REPEAT_DELAY_MS     400U
-#define APP_UI_MENU_BREATH_FAST_HALF_MS 250U
-#define APP_UI_MENU_BREATH_SLOW_FACTOR  6U
-#define APP_UI_MENU_ERROR_MS            800U
+#define APP_UI_MENU_TIMEOUT_MS      30000U
+#define APP_UI_MENU_REPEAT_DELAY_MS 400U
+#define APP_UI_MENU_BREATH_FAST_MS  500U
+#define APP_UI_MENU_BREATH_SLOW_MS  3000U
+#define APP_UI_MENU_ERROR_MS        800U
 
-#define APP_UI_BEEP_FREQ_HZ             2800U
-#define APP_UI_BEEP_DURATION_MS         35U
+#define APP_UI_BEEP_FREQ_HZ         2800U
+#define APP_UI_BEEP_DURATION_MS     35U
 
 typedef enum {
     SCREEN_TIME = 0,
@@ -1102,7 +1101,12 @@ static bool prv_run_cathode_exercise(uint32_t now) {
  */
 static void prv_show_menu(uint32_t now) {
     app_display_frame_t frame = {.element_count = board->element_count, .use_profile_output = true};
+    uint32_t cycle_ms;
+    uint32_t half_ms;
+    uint32_t phase;
+    uint32_t distance_ms;
     uint8_t focus = layout->digit_count - 1U;
+    uint8_t anode;
 
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
     if (menu.error && (uint32_t)(now - menu.error_ms) < APP_UI_MENU_ERROR_MS) {
@@ -1150,15 +1154,13 @@ static void prv_show_menu(uint32_t now) {
             }
         }
     }
-    uint32_t elapsed_ms = now - menu.focus_ms;
-    uint32_t phase = (menu.level == MENU_ADJUST_DIGIT ? elapsed_ms : elapsed_ms / APP_UI_MENU_BREATH_SLOW_FACTOR) %
-                     (2U * APP_UI_MENU_BREATH_FAST_HALF_MS);
-    uint32_t envelope = phase * (2U * APP_UI_MENU_BREATH_FAST_HALF_MS - phase);
-    uint32_t peak = APP_UI_MENU_BREATH_FAST_HALF_MS * APP_UI_MENU_BREATH_FAST_HALF_MS - APP_UI_POLL_MS * APP_UI_POLL_MS;
-    uint8_t anode = board->elements[layout->digits[focus]].anode_channel;
+    cycle_ms = menu.level == MENU_ADJUST_DIGIT ? APP_UI_MENU_BREATH_FAST_MS : APP_UI_MENU_BREATH_SLOW_MS;
+    half_ms = cycle_ms / 2U;
+    phase = (uint32_t)(now - menu.focus_ms) % cycle_ms;
+    distance_ms = phase < half_ms ? half_ms - phase : phase - half_ms;
+    anode = board->elements[layout->digits[focus]].anode_channel;
 
-    /* Hold full blanking for at least one poll interval on either side of the midpoint. */
-    frame.attenuation[anode] = envelope >= peak ? UINT8_MAX : (uint8_t)((envelope * UINT8_MAX + peak / 2U) / peak);
+    frame.attenuation[anode] = app_ui_fade_attenuation(distance_ms, half_ms, APP_UI_POLL_MS);
     prv_present_view(&frame);
 }
 

@@ -33,6 +33,7 @@ static nixie_status_t prv_compile_configuration(
     const app_display_profile_t* profile = &display_default_profile;
     const nixie_timing_t* timing = use_profile_output ? &profile->timing : &candidate->timing;
     nixie_frame_t frame;
+    const uint32_t gain_scale = (uint32_t)UINT8_MAX * UINT8_MAX;
 
     if (profile->board.element_count == 0U ||
         profile->board.element_count > NIXIE_MAX_ELEMENTS ||
@@ -50,10 +51,12 @@ static nixie_status_t prv_compile_configuration(
     frame.brightness_pm = use_profile_output ? profile->brightness_pm : candidate->brightness_pm;
     frame.dot_elements = content->dot_elements;
     for (uint8_t idx = 0U; idx < NIXIE_MAX_ANODES; ++idx) {
+        uint32_t attenuation = content->attenuation[idx];
+        /* Ease away from full brightness while preserving exact blanking. */
+        uint32_t gain = gain_scale - attenuation * attenuation;
+
         frame.anode_brightness_pm[idx] =
-            (uint16_t)(((uint32_t)profile->anode_brightness_pm[idx] * (UINT8_MAX - content->attenuation[idx]) +
-                        UINT8_MAX / 2U) /
-                       UINT8_MAX);
+            (uint16_t)(((uint32_t)profile->anode_brightness_pm[idx] * gain + gain_scale / 2U) / gain_scale);
     }
     return nixie_compile(&profile->board, timing, &frame, bsp_nixie_caps(), &scratch_plan, &last_issue);
 }

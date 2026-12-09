@@ -116,8 +116,8 @@ const app_display_profile_t display_default_profile = {
             .refresh_rate_hz = 120U,
             .blanking_time_us = 600U,
         },
-    .brightness_pm = NIXIE_BRIGHTNESS_MAX, /* Global brightness is scaled by the anode factor. */
-    /* Per scanned ANODE_n, 0..1000; A2 controls all four separator points.
+    .brightness_pm = NIXIE_BRIGHTNESS_MAX,
+    /* PWM ceilings per ANODE_n, 0..1000; A2 controls all four separator points.
      * All elements sharing an anode have the same PWM brightness.
      * Entries for unused/unavailable anodes have no effect. */
     .anode_brightness_pm =

@@ -27,8 +27,8 @@ typedef struct {
     nixie_board_t board;
     const app_display_layout_t* layout; /* Physical geometry; NULL for a panel without a UI layout. */
     nixie_timing_t timing;
-    uint16_t brightness_pm;
-    uint16_t anode_brightness_pm[NIXIE_MAX_ANODES]; /* One PWM factor per ANODE_n. */
+    uint16_t brightness_pm;                         /* Startup brightness on the user scale. */
+    uint16_t anode_brightness_pm[NIXIE_MAX_ANODES]; /* PWM ceiling per ANODE_n. */
     const uint8_t* digit_depth_order;               /* Optional permutation of digits 0..9 in stack order. */
     uint8_t led_count;                              /* Physical WS2812 population of the upper board. */
 } app_display_profile_t;
@@ -36,7 +36,7 @@ typedef struct {
 typedef struct {
     uint8_t symbols[NIXIE_MAX_ELEMENTS];       /* One symbol ID per logical board element. */
     uint8_t blend_symbols[NIXIE_MAX_ELEMENTS]; /* Second symbol set when blend is nonzero. */
-    uint8_t attenuation[NIXIE_MAX_ANODES];     /* Per anode, 0 retains normal PWM, 255 blanks. */
+    uint8_t attenuation[NIXIE_MAX_ANODES];     /* Per anode, 0 retains the working level, 255 blanks. */
     uint16_t dot_elements;                     /* Add an internal dot to the selected elements. */
     /* Select logical elements gated by the board RTC phase. Gating applies to
      * the whole shared anode; the application must group its elements accordingly. */
@@ -66,7 +66,7 @@ bool app_display_process(bool power_ready);
 const app_display_profile_t* app_display_profile(void);
 /* Foreground-only. Copy logical content; element_count must match the board.
  * Invalid/BUSY leaves the accepted frame intact. Identical content is a no-op.
- * Frame attenuation scales the working brightness and profile trim. */
+ * Frame attenuation is converted to a PWM gain for each anode. */
 nixie_status_t app_display_present(const app_display_frame_t* frame);
 /* Foreground-only. Validate and update the user's scan parameters. A frame
  * using startup output keeps those levels until normal content is presented. */

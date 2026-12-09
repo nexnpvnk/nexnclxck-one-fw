@@ -6,7 +6,10 @@
 #include <string.h>
 
 #define TRANSITION_STEP_MS   40U
-#define FADE_MS              240U
+#define CROSSFADE_MS         240U
+#define FADE_RAMP_MS         160U
+#define FADE_HALF_MS         (FADE_RAMP_MS + APP_UI_POLL_MS)
+#define FADE_MS              (2U * FADE_HALF_MS)
 #define BLACKOUT_STEPS       2U
 #define GLITCH_STEPS         5U
 #define CASCADE_DIGIT_OFFSET 3U
@@ -84,6 +87,25 @@ bool app_ui_set_effect_settings(const app_ui_effect_settings_t* new_settings) {
 void app_ui_effect_reset(void) {
     transition.ready = false;
     transition.mode = APP_UI_EFFECT_NORMAL;
+}
+
+/**
+ * \brief           Ease an anode out of darkness before applying the common PWM curve
+ * \param[in]       distance_ms: Distance from the darkest point, at most `half_ms`
+ * \param[in]       half_ms: Distance to full brightness, at most `4000` milliseconds
+ * \param[in]       dark_half_ms: Half of the dark hold, strictly less than `half_ms`
+ * \return          Attenuation from `255` (dark) to `0` (full)
+ */
+uint8_t app_ui_fade_attenuation(uint32_t distance_ms, uint32_t half_ms, uint32_t dark_half_ms) {
+    uint32_t ramp_ms = half_ms - dark_half_ms;
+    uint32_t ramp_squared = ramp_ms * ramp_ms;
+    uint32_t lit_ms;
+
+    if (distance_ms <= dark_half_ms) {
+        return UINT8_MAX;
+    }
+    lit_ms = distance_ms - dark_half_ms;
+    return (uint8_t)(UINT8_MAX - (lit_ms * lit_ms * UINT8_MAX + ramp_squared / 2U) / ramp_squared);
 }
 
 /**
@@ -305,24 +327,30 @@ static bool prv_render(
     if (mode == APP_UI_EFFECT_CROSSFADE || mode == APP_UI_EFFECT_HYBRID) {
         bool rolling = mode == APP_UI_EFFECT_HYBRID && prv_roll(frame, profile, mode, tick);
 
-        if (elapsed < FADE_MS) {
-            frame->blend = (uint8_t)(1U + elapsed * (UINT8_MAX - 1U) / FADE_MS);
+        if (elapsed < CROSSFADE_MS) {
+            frame->blend = (uint8_t)(1U + elapsed * (UINT8_MAX - 1U) / CROSSFADE_MS);
             return true;
         }
         return rolling;
     }
     if (mode == APP_UI_EFFECT_FADE) {
+        uint32_t distance_ms;
+        uint8_t dim;
+        bool fading_out;
+
         if (elapsed >= FADE_MS) {
             return false;
         }
-        uint8_t dim = (uint8_t)((elapsed < FADE_MS / 2U ? elapsed : FADE_MS - elapsed) * UINT8_MAX / (FADE_MS / 2U));
+        fading_out = elapsed < FADE_HALF_MS;
+        distance_ms = fading_out ? FADE_HALF_MS - elapsed : elapsed - FADE_HALF_MS;
+        dim = app_ui_fade_attenuation(distance_ms, FADE_HALF_MS, APP_UI_POLL_MS);
 
         for (uint8_t idx = 0U; idx < count; ++idx) {
             uint8_t element = digits[idx];
             uint8_t old = transition.from[element];
 
             if (old != frame->symbols[element]) {
-                if (elapsed < FADE_MS / 2U) {
+                if (fading_out) {
                     frame->symbols[element] = old;
                 }
                 frame->attenuation[profile->board.elements[element].anode_channel] = dim;
@@ -391,16 +419,23 @@ static const uint32_t point_masks[APP_UI_POINTS_COUNT][2] = {
  * \param[in]       now: Monotonic time in milliseconds.
  */
 static void prv_points(app_display_frame_t* frame, const app_display_profile_t* profile, uint32_t now) {
-    uint8_t mode = settings.points;
+    uint32_t cycle_ms;
+    uint32_t pattern;
     uint16_t points = frame->blink_elements;
+    uint8_t mode = settings.points;
+    uint8_t attenuation = 0U;
 
     if (mode == APP_UI_POINTS_RTC || points == 0U) {
         return;
     }
-    uint8_t phase = (uint8_t)((now % POINT_CYCLE_MS) / POINT_PHASE_MS);
-    uint8_t peak_phase = POINT_PHASE_COUNT / 2U;
-    uint32_t pattern =
-        point_masks[mode][profile->layout->digit_count == APP_UI_TIME_HMS_DIGITS] >> (phase * APP_DISPLAY_POINT_COUNT);
+    cycle_ms = now % POINT_CYCLE_MS;
+    pattern = point_masks[mode][profile->layout->digit_count == APP_UI_TIME_HMS_DIGITS] >>
+              ((cycle_ms / POINT_PHASE_MS) * APP_DISPLAY_POINT_COUNT);
+    if (mode == APP_UI_POINTS_PULSE) {
+        uint32_t rising_ms = cycle_ms < POINT_CYCLE_MS / 2U ? cycle_ms : POINT_CYCLE_MS - cycle_ms;
+
+        attenuation = app_ui_fade_attenuation(rising_ms, POINT_CYCLE_MS / 2U, 0U);
+    }
 
     frame->blink_elements = 0U;
     for (uint8_t idx = 0U; idx < APP_DISPLAY_POINT_COUNT; ++idx) {
@@ -410,9 +445,7 @@ static void prv_points(app_display_frame_t* frame, const app_display_profile_t* 
             if ((pattern & (1U << idx)) == 0U) {
                 frame->symbols[element] = NIXIE_SYMBOL_BLANK;
             } else if (mode == APP_UI_POINTS_PULSE) {
-                frame->attenuation[profile->board.elements[element].anode_channel] =
-                    (uint8_t)((phase < peak_phase ? peak_phase - phase : phase - peak_phase) *
-                              (UINT8_MAX / peak_phase));
+                frame->attenuation[profile->board.elements[element].anode_channel] = attenuation;
             }
         }
     }
