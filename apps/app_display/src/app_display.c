@@ -18,26 +18,36 @@ static nixie_issue_t last_issue = {NIXIE_NOT_READY, UINT8_MAX};
 static bool initialized;
 static bool enabled;
 
-static nixie_status_t prv_publish_configuration(
+/**
+ * \brief           Compile logical content with the requested output parameters
+ * \param[in]       candidate: User brightness and timing
+ * \param[in]       content: Logical display frame
+ * \param[in]       use_profile_output: Select startup brightness and timing for temporary controls
+ * \return          Scan compilation result
+ */
+static nixie_status_t prv_compile_configuration(
     const display_parameters_t* candidate,
-    const app_display_frame_t* content
+    const app_display_frame_t* content,
+    bool use_profile_output
 ) {
     const app_display_profile_t* profile = &display_default_profile;
+    const nixie_timing_t* timing = use_profile_output ? &profile->timing : &candidate->timing;
+    nixie_frame_t frame;
+
     if (profile->board.element_count == 0U ||
         profile->board.element_count > NIXIE_MAX_ELEMENTS ||
         ((uint32_t)content->blink_elements >> profile->board.element_count) != 0U) {
         last_issue = (nixie_issue_t){NIXIE_INVALID_ARGUMENT, UINT8_MAX};
         return last_issue.status;
     }
-    if (candidate->timing.refresh_rate_hz < APP_DISPLAY_REFRESH_RATE_MIN_HZ ||
-        candidate->timing.refresh_rate_hz > APP_DISPLAY_REFRESH_RATE_MAX_HZ) {
+    if (timing->refresh_rate_hz < APP_DISPLAY_REFRESH_RATE_MIN_HZ ||
+        timing->refresh_rate_hz > APP_DISPLAY_REFRESH_RATE_MAX_HZ) {
         last_issue = (nixie_issue_t){NIXIE_INVALID_TIMING, UINT8_MAX};
         return last_issue.status;
     }
-    nixie_frame_t frame;
     frame.symbols = content->symbols;
     frame.blend_symbols = content->blend != 0U ? content->blend_symbols : NULL;
-    frame.brightness_pm = candidate->brightness_pm;
+    frame.brightness_pm = use_profile_output ? profile->brightness_pm : candidate->brightness_pm;
     frame.dot_elements = content->dot_elements;
     for (uint8_t idx = 0U; idx < NIXIE_MAX_ANODES; ++idx) {
         frame.anode_brightness_pm[idx] =
@@ -45,8 +55,22 @@ static nixie_status_t prv_publish_configuration(
                         UINT8_MAX / 2U) /
                        UINT8_MAX);
     }
-    nixie_status_t result =
-        nixie_compile(&profile->board, &candidate->timing, &frame, bsp_nixie_caps(), &scratch_plan, &last_issue);
+    return nixie_compile(&profile->board, timing, &frame, bsp_nixie_caps(), &scratch_plan, &last_issue);
+}
+
+/**
+ * \brief           Publish compiled content and remember the accepted frame
+ * \param[in]       candidate: User brightness and timing
+ * \param[in]       content: Logical display frame
+ * \return          Scan compilation or publication result
+ */
+static nixie_status_t prv_publish_configuration(
+    const display_parameters_t* candidate,
+    const app_display_frame_t* content
+) {
+    const app_display_profile_t* profile = &display_default_profile;
+    nixie_status_t result = prv_compile_configuration(candidate, content, content->use_profile_output);
+
     if (result == NIXIE_OK) {
         uint16_t rtc_anodes = 0U;
         for (uint8_t element_idx = 0U; element_idx < content->element_count; ++element_idx) {
@@ -58,9 +82,7 @@ static nixie_status_t prv_publish_configuration(
         last_issue.status = result;
     }
     if (result == NIXIE_OK) {
-        parameters = *candidate;
         current_frame = *content;
-        initialized = true;
     }
     return result;
 }
@@ -79,7 +101,12 @@ bool app_display_init(void) {
     };
     app_display_frame_t blank = {.element_count = display_default_profile.board.element_count};
     memset(blank.symbols, NIXIE_SYMBOL_BLANK, sizeof(blank.symbols));
-    return prv_publish_configuration(&defaults, &blank) == NIXIE_OK;
+    if (prv_publish_configuration(&defaults, &blank) != NIXIE_OK) {
+        return false;
+    }
+    parameters = defaults;
+    initialized = true;
+    return true;
 }
 
 const app_display_profile_t* app_display_profile(void) {
@@ -95,7 +122,8 @@ nixie_status_t app_display_present(const app_display_frame_t* frame) {
         return last_issue.status;
     }
     /* Cache only accepted content. BUSY leaves it unchanged so the UI can retry. */
-    if (frame->dot_elements == current_frame.dot_elements &&
+    if (frame->use_profile_output == current_frame.use_profile_output &&
+        frame->dot_elements == current_frame.dot_elements &&
         frame->blink_elements == current_frame.blink_elements &&
         frame->blend == current_frame.blend &&
         (frame->blend == 0U || memcmp(frame->blend_symbols, current_frame.blend_symbols, frame->element_count) == 0) &&
@@ -107,14 +135,23 @@ nixie_status_t app_display_present(const app_display_frame_t* frame) {
 }
 
 nixie_status_t app_display_set_parameters(uint16_t brightness_pm, uint16_t refresh_rate_hz, uint16_t blanking_time_us) {
+    display_parameters_t candidate = {
+        .timing = {.refresh_rate_hz = refresh_rate_hz, .blanking_time_us = blanking_time_us},
+        .brightness_pm = brightness_pm,
+    };
+    nixie_status_t result;
+
     if (!initialized) {
         return NIXIE_NOT_READY;
     }
-    display_parameters_t candidate = parameters;
-    candidate.brightness_pm = brightness_pm;
-    candidate.timing.refresh_rate_hz = refresh_rate_hz;
-    candidate.timing.blanking_time_us = blanking_time_us;
-    return prv_publish_configuration(&candidate, &current_frame);
+
+    /* A settings frame keeps its readable output while the edited parameters are validated. */
+    result = current_frame.use_profile_output ? prv_compile_configuration(&candidate, &current_frame, false)
+                                              : prv_publish_configuration(&candidate, &current_frame);
+    if (result == NIXIE_OK) {
+        parameters = candidate;
+    }
+    return result;
 }
 
 bool app_display_get_status(app_display_status_t* status) {

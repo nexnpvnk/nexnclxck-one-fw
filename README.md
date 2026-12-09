@@ -32,18 +32,13 @@ the next successful measurement makes them available again.
 
 RIGHT / LEFT steps through available screens and holds the selection for
 10 seconds after the last press, then returns to time and the automatic cycle.
-Short FN cycles `static` → `breath` → `rainbow` → `fade` → `flicker` → `comet`
-→ `static` on release outside the editor. Hold FN for 1 second to enter at
-setting 1. Inside, short FN selects the next setting: 1 brightness, 2 speed,
-3 primary color, 4 secondary color, then 1 again.
-The leftmost tube shows the setting number; the value is aligned to the right.
-LEFT / RIGHT changes brightness/speed by one point in 0..255, or cycles a
-16-color palette for primary/secondary. Color settings preview the selected
-color as static at current brightness; leaving them resumes the selected effect.
-Holding LEFT / RIGHT starts repeat after 400 ms and speeds it up after 1.2 and
-2.5 seconds. The initial press beeps once; holding and repeat are silent.
-OK or 10 seconds of inactivity return to time. Changes apply immediately
-and remain in RAM until reset. Releasing the initial FN hold keeps adjustment open.
+OK opens settings for time, date, lighting, target voltage and display.
+LEFT / RIGHT select a menu item or change the focused digit, which fades to
+black and brightens again. In the editor, OK advances to the next digit and
+confirms on the last. Holding OK confirms from any digit. FN goes back, and holding FN
+closes the menu and discards the current draft. Application settings stay
+in RAM, and time and date are written to the RTC.
+[Button settings and menu codes](apps/app_display/README.md#меню-настроек)
 
 The configured tube's internal decimal point takes priority for fractional
 values (IN-12B); tubes without one (IN-12A) use the lower external point.

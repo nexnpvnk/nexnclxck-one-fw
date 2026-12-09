@@ -3,6 +3,7 @@
 #include "app_bme280.h"
 #include "app_clock.h"
 #include "app_display.h"
+#include "app_hv.h"
 #include "app_light.h"
 #include "app_sound.h"
 #include "app_ui_effects.h"
@@ -25,12 +26,14 @@ _Static_assert(
     "Cathode exercise must fit the time screen"
 );
 
-#define APP_UI_SETTING_TIMEOUT_MS      10000U
-#define APP_UI_SETTING_REPEAT_DELAY_MS 400U
+#define APP_UI_MENU_TIMEOUT_MS      30000U
+#define APP_UI_MENU_REPEAT_DELAY_MS 400U
+#define APP_UI_MENU_BREATH_HALF_MS  500U
+#define APP_UI_MENU_ERROR_MS        800U
 
-#define APP_UI_BEEP_FREQ_HZ            2800U
-#define APP_UI_BEEP_VOLUME             10U
-#define APP_UI_BEEP_DURATION_MS        35U
+#define APP_UI_BEEP_FREQ_HZ         2800U
+#define APP_UI_BEEP_VOLUME          10U
+#define APP_UI_BEEP_DURATION_MS     35U
 
 typedef enum {
     SCREEN_TIME = 0,
@@ -42,18 +45,47 @@ typedef enum {
 } screen_t;
 
 typedef enum {
-    SETTING_NONE = 0,
+    MENU_CLOSED,
+    MENU_GROUPS,
+    MENU_ITEMS,
+    MENU_EDIT,
+} menu_level_t;
+
+typedef enum {
+    MENU_TIME,
+    MENU_DATE,
+    MENU_LIGHT,
+    MENU_VOLTAGE,
+    MENU_DISPLAY,
+    MENU_GROUP_COUNT,
+} menu_group_t;
+
+typedef enum {
+    SETTING_LIGHT_EFFECT,
     SETTING_LIGHT_BRIGHTNESS,
     SETTING_LIGHT_SPEED,
     SETTING_LIGHT_PRIMARY,
     SETTING_LIGHT_SECONDARY,
+    SETTING_LIGHT_PRIMARY_RED,
+    SETTING_LIGHT_PRIMARY_GREEN,
+    SETTING_LIGHT_PRIMARY_BLUE,
+    SETTING_LIGHT_SECONDARY_RED,
+    SETTING_LIGHT_SECONDARY_GREEN,
+    SETTING_LIGHT_SECONDARY_BLUE,
+    SETTING_VOLTAGE,
+    SETTING_DISPLAY_BRIGHTNESS,
+    SETTING_DISPLAY_REFRESH,
+    SETTING_DISPLAY_BLANKING,
+    SETTING_DISPLAY_EFFECT,
+    SETTING_DISPLAY_POINTS,
+    SETTING_DISPLAY_EXERCISE,
     SETTING_COUNT,
 } setting_id_t;
 
 typedef struct {
-    uint8_t minimum;
-    uint8_t maximum;
-    bool wrap;
+    uint16_t minimum;
+    uint16_t maximum;
+    uint8_t digits; /* Zero for a choice; LEFT/RIGHT change the whole value. */
 } setting_range_t;
 
 static const ledfx_rgb_t light_palette[] = {
@@ -77,14 +109,28 @@ static const ledfx_rgb_t light_palette[] = {
 
 #define APP_UI_LIGHT_COLOR_COUNT (sizeof(light_palette) / sizeof(light_palette[0]))
 
-/* One numeric editor owns stepping, repeat, timeout and presentation.
- * Setting adapters below only read/write application values. */
 static const setting_range_t setting_ranges[SETTING_COUNT] = {
-    [SETTING_LIGHT_BRIGHTNESS] = {0U, UINT8_MAX, false},
-    [SETTING_LIGHT_SPEED] = {0U, UINT8_MAX, false},
-    [SETTING_LIGHT_PRIMARY] = {1U, APP_UI_LIGHT_COLOR_COUNT, true},
-    [SETTING_LIGHT_SECONDARY] = {1U, APP_UI_LIGHT_COLOR_COUNT, true},
+    [SETTING_LIGHT_EFFECT] = {0U, LEDFX_EFFECT_COUNT - 1U, 0U},
+    [SETTING_LIGHT_BRIGHTNESS] = {0U, UINT8_MAX, 3U},
+    [SETTING_LIGHT_SPEED] = {0U, UINT8_MAX, 3U},
+    [SETTING_LIGHT_PRIMARY] = {1U, APP_UI_LIGHT_COLOR_COUNT, 0U},
+    [SETTING_LIGHT_SECONDARY] = {1U, APP_UI_LIGHT_COLOR_COUNT, 0U},
+    [SETTING_LIGHT_PRIMARY_RED] = {0U, UINT8_MAX, 3U},
+    [SETTING_LIGHT_PRIMARY_GREEN] = {0U, UINT8_MAX, 3U},
+    [SETTING_LIGHT_PRIMARY_BLUE] = {0U, UINT8_MAX, 3U},
+    [SETTING_LIGHT_SECONDARY_RED] = {0U, UINT8_MAX, 3U},
+    [SETTING_LIGHT_SECONDARY_GREEN] = {0U, UINT8_MAX, 3U},
+    [SETTING_LIGHT_SECONDARY_BLUE] = {0U, UINT8_MAX, 3U},
+    [SETTING_VOLTAGE] = {APP_HV_MIN_VOLTAGE_V, APP_HV_MAX_VOLTAGE_V, 3U},
+    [SETTING_DISPLAY_BRIGHTNESS] = {0U, NIXIE_BRIGHTNESS_MAX, 4U},
+    [SETTING_DISPLAY_REFRESH] = {APP_DISPLAY_REFRESH_RATE_MIN_HZ, APP_DISPLAY_REFRESH_RATE_MAX_HZ, 3U},
+    [SETTING_DISPLAY_BLANKING] = {0U, UINT16_MAX, 5U},
+    [SETTING_DISPLAY_EFFECT] = {0U, APP_UI_EFFECT_COUNT - 1U, 0U},
+    [SETTING_DISPLAY_POINTS] = {0U, APP_UI_POINTS_COUNT - 1U, 0U},
+    [SETTING_DISPLAY_EXERCISE] = {0U, APP_UI_EXERCISE_COUNT - 1U, 0U},
 };
+
+static const uint16_t decimal_places[] = {1U, 10U, 100U, 1000U, 10000U};
 
 static const nixie_board_t* board;
 static const app_display_layout_t* layout;
@@ -94,13 +140,26 @@ static uint32_t last_poll_ms;
 static bool initialized;
 static bool view_started;
 static bool manual;
-static setting_id_t setting;
-static bool fn_short_pending;
-static int8_t adjustment_direction;
-static uint32_t setting_activity_ms;
-static uint32_t setting_hold_started_ms;
-static uint32_t setting_last_step_ms;
+static uint8_t pending_menu_keys;
 static bool transition_frame_present;
+
+static struct {
+    menu_level_t level;
+    menu_group_t group;
+    uint32_t activity_ms;
+    uint32_t focus_ms;
+    uint32_t hold_ms;
+    uint32_t last_step_ms;
+    uint32_t error_ms;
+    uint16_t draft[3]; /* Clock fields in display order, or one scalar. */
+    uint8_t item;
+    uint8_t cursor;
+    int8_t direction;
+    bool changed;
+    bool saving;
+    bool error;
+    bool frame_present;
+} menu;
 
 static struct {
     uint32_t last_start_ms;
@@ -199,9 +258,8 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
     layout = profile->layout;
     screen = SCREEN_TIME;
     manual = false;
-    setting = SETTING_NONE;
-    fn_short_pending = false;
-    adjustment_direction = 0;
+    memset(&menu, 0, sizeof(menu));
+    pending_menu_keys = 0U;
     (void)app_light_set_preview(APP_LIGHT_PREVIEW_NONE);
     screen_started_ms = bsp_time_ms();
     last_poll_ms = screen_started_ms - APP_UI_POLL_MS;
@@ -278,12 +336,17 @@ static void prv_step_screen(int8_t direction) {
     last_poll_ms = now - APP_UI_POLL_MS;
 }
 
-static void prv_finish_adjustment(uint32_t now) {
-    app_ui_effect_reset();
-    setting = SETTING_NONE;
-    adjustment_direction = 0;
-    fn_short_pending = false;
+/**
+ * \brief           Close the menu and resume the regular time screen
+ * \param[in]       now: Monotonic time in milliseconds
+ */
+static void prv_menu_close(uint32_t now) {
+    menu.level = MENU_CLOSED;
+    menu.direction = 0;
+    menu.saving = false;
+    pending_menu_keys = 0U;
     (void)app_light_set_preview(APP_LIGHT_PREVIEW_NONE);
+    app_ui_effect_reset();
     screen = SCREEN_TIME;
     manual = false;
     view_started = true;
@@ -291,194 +354,483 @@ static void prv_finish_adjustment(uint32_t now) {
     last_poll_ms = now - APP_UI_POLL_MS;
 }
 
-static void prv_step_light_effect(void) {
-    app_light_status_t status;
-    if (app_light_get_status(&status)) {
-        ledfx_effect_t next = (ledfx_effect_t)((status.effect + 1U) % LEDFX_EFFECT_COUNT);
-        (void)app_light_set_effect(next);
+/**
+ * \brief           Identify the scalar setting selected in the current group
+ * \return          Setting ID for the light, display or voltage editor
+ */
+static setting_id_t prv_menu_setting(void) {
+    if (menu.group == MENU_LIGHT) {
+        return (setting_id_t)(SETTING_LIGHT_EFFECT + menu.item);
     }
+    if (menu.group == MENU_DISPLAY) {
+        return (setting_id_t)(SETTING_DISPLAY_BRIGHTNESS + menu.item);
+    }
+    return SETTING_VOLTAGE;
 }
 
-static uint8_t prv_palette_index(ledfx_rgb_t color) {
-    for (uint8_t idx = 0U; idx < APP_UI_LIGHT_COLOR_COUNT; ++idx) {
-        if (light_palette[idx].r == color.r && light_palette[idx].g == color.g && light_palette[idx].b == color.b) {
-            return idx + 1U;
-        }
+/**
+ * \brief           Determine which color slot a lighting item edits
+ * \param[in]       id: Setting ID in the lighting group
+ * \return          The edited color slot, or no color preview
+ */
+static app_light_preview_t prv_light_color_slot(setting_id_t id) {
+    if (id == SETTING_LIGHT_PRIMARY || (id >= SETTING_LIGHT_PRIMARY_RED && id <= SETTING_LIGHT_PRIMARY_BLUE)) {
+        return APP_LIGHT_PREVIEW_PRIMARY;
     }
-    return 0U; /* Custom RGB from the CLI; do not change it just by entering. */
+    if (id == SETTING_LIGHT_SECONDARY || id >= SETTING_LIGHT_SECONDARY_RED) {
+        return APP_LIGHT_PREVIEW_SECONDARY;
+    }
+    return APP_LIGHT_PREVIEW_NONE;
 }
 
-static bool prv_read_setting_value(setting_id_t id, uint8_t* value) {
+/**
+ * \brief           Read or commit a lighting setting without changing other channels
+ * \param[in]       id: Lighting setting
+ * \param[in,out]   value: Draft value to read or commit
+ * \param[in]       write: True to commit the draft
+ * \return          Whether the lighting operation succeeded
+ */
+static bool prv_access_light(setting_id_t id, uint16_t* value, bool write) {
     app_light_status_t status;
+    app_light_preview_t slot;
+    ledfx_rgb_t* color;
+
     if (!app_light_get_status(&status)) {
         return false;
     }
     switch (id) {
+        case SETTING_LIGHT_EFFECT:
+            if (write) {
+                return app_light_set_effect((ledfx_effect_t)*value);
+            }
+            *value = (uint16_t)status.effect;
+            return true;
         case SETTING_LIGHT_BRIGHTNESS:
+            if (write) {
+                return app_light_set_brightness((uint8_t)*value);
+            }
             *value = status.brightness;
-            break;
+            return true;
         case SETTING_LIGHT_SPEED:
+            if (write) {
+                return app_light_set_speed((uint8_t)*value);
+            }
             *value = status.speed;
-            break;
-        case SETTING_LIGHT_PRIMARY:
-            *value = prv_palette_index(status.primary);
-            break;
-        case SETTING_LIGHT_SECONDARY:
-            *value = prv_palette_index(status.secondary);
-            break;
+            return true;
         default:
-            return false;
+            break;
     }
-    return true;
-}
 
-static bool prv_write_setting_value(setting_id_t id, uint8_t value) {
-    if (id == SETTING_LIGHT_BRIGHTNESS) {
-        return app_light_set_brightness(value);
-    }
-    if (id == SETTING_LIGHT_SPEED) {
-        return app_light_set_speed(value);
-    }
-    app_light_status_t status;
-    if ((id != SETTING_LIGHT_PRIMARY && id != SETTING_LIGHT_SECONDARY) ||
-        value == 0U ||
-        value > APP_UI_LIGHT_COLOR_COUNT ||
-        !app_light_get_status(&status)) {
-        return false;
-    }
-    if (id == SETTING_LIGHT_PRIMARY) {
-        status.primary = light_palette[value - 1U];
+    slot = prv_light_color_slot(id);
+    color = slot == APP_LIGHT_PREVIEW_PRIMARY ? &status.primary : &status.secondary;
+    if (id == SETTING_LIGHT_PRIMARY || id == SETTING_LIGHT_SECONDARY) {
+        if (!write) {
+            /* Zero represents a custom RGB color outside the preset palette. */
+            *value = 0U;
+            for (size_t idx = 0U; idx < APP_UI_LIGHT_COLOR_COUNT; ++idx) {
+                const ledfx_rgb_t* preset = &light_palette[idx];
+
+                if (preset->r == color->r && preset->g == color->g && preset->b == color->b) {
+                    *value = (uint16_t)(idx + 1U);
+                    break;
+                }
+            }
+            return true;
+        }
+        *color = light_palette[*value - 1U];
     } else {
-        status.secondary = light_palette[value - 1U];
+        setting_id_t first =
+            slot == APP_LIGHT_PREVIEW_PRIMARY ? SETTING_LIGHT_PRIMARY_RED : SETTING_LIGHT_SECONDARY_RED;
+        uint8_t* channels[] = {&color->r, &color->g, &color->b};
+        uint8_t* channel = channels[id - first];
+
+        if (!write) {
+            *value = *channel;
+            return true;
+        }
+        *channel = (uint8_t)*value;
     }
     return app_light_set_colors(status.primary, status.secondary);
 }
 
-static void prv_next_setting(uint32_t now) {
-    setting_id_t next = (setting_id_t)(setting + 1U);
-    if (next == SETTING_COUNT) {
-        next = SETTING_LIGHT_BRIGHTNESS;
-    }
-    uint8_t value;
-    if (!prv_read_setting_value(next, &value)) {
-        return;
-    }
-    app_light_preview_t preview = APP_LIGHT_PREVIEW_NONE;
-    if (next == SETTING_LIGHT_PRIMARY) {
-        preview = APP_LIGHT_PREVIEW_PRIMARY;
-    } else if (next == SETTING_LIGHT_SECONDARY) {
-        preview = APP_LIGHT_PREVIEW_SECONDARY;
-    }
-    if (!app_light_set_preview(preview)) {
-        return;
-    }
-    setting = next;
-    adjustment_direction = 0;
-    setting_activity_ms = now;
-    view_started = true;
-    last_poll_ms = now - APP_UI_POLL_MS;
-}
+/**
+ * \brief           Edit one half of the RTC calendar while preserving the other half
+ * \param[in]       write: True to commit, false to initialize the draft
+ * \return          Whether the calendar could be read or written
+ */
+static nixie_status_t prv_menu_clock_access(bool write) {
+    app_clock_datetime_t datetime;
+    uint8_t days;
 
-static void prv_step_setting(int8_t direction) {
-    uint8_t value;
-    if (!prv_read_setting_value(setting, &value)) {
-        return;
+    if (!app_clock_get(&datetime)) {
+        return NIXIE_NOT_READY;
     }
-    const setting_range_t* range = &setting_ranges[setting];
-    if (value < range->minimum || value > range->maximum) {
-        value = direction > 0 ? range->minimum : range->maximum;
-    } else if (direction > 0) {
-        value = value < range->maximum ? value + 1U : (range->wrap ? range->minimum : range->maximum);
+    days = app_clock_days_in_month(datetime.year, datetime.month);
+    if (datetime.day == 0U || datetime.day > days) {
+        datetime.year = APP_CLOCK_YEAR_MIN;
+        datetime.month = 1U;
+        datetime.day = 1U;
+        menu.changed = true;
+    }
+    if (datetime.hour > 23U || datetime.minute > 59U || datetime.second > 59U) {
+        datetime.hour = 0U;
+        datetime.minute = 0U;
+        datetime.second = 0U;
+        menu.changed = true;
+    }
+    if (menu.group == MENU_TIME) {
+        if (write) {
+            datetime.hour = (uint8_t)menu.draft[0];
+            datetime.minute = (uint8_t)menu.draft[1];
+            datetime.second = (uint8_t)menu.draft[2];
+        } else {
+            menu.draft[0] = datetime.hour;
+            menu.draft[1] = datetime.minute;
+            menu.draft[2] = datetime.second;
+        }
+    } else if (write) {
+        datetime.day = (uint8_t)menu.draft[0];
+        datetime.month = (uint8_t)menu.draft[1];
+        datetime.year = (uint16_t)(APP_CLOCK_YEAR_MIN + menu.draft[2]);
     } else {
-        value = value > range->minimum ? value - 1U : (range->wrap ? range->maximum : range->minimum);
+        menu.draft[0] = datetime.day;
+        menu.draft[1] = datetime.month;
+        menu.draft[2] = (uint16_t)(datetime.year - APP_CLOCK_YEAR_MIN);
     }
-    (void)prv_write_setting_value(setting, value);
+    return !write || app_clock_set(&datetime) == APP_CLOCK_SET_OK ? NIXIE_OK : NIXIE_NOT_READY;
 }
 
-static void prv_repeat_adjustment(uint32_t now) {
-    if (adjustment_direction == 0) {
+/**
+ * \brief           Read or commit the current draft using the owning application
+ * \param[in]       write: True to commit, false to initialize the draft
+ * \return          Result, including a retryable display publication
+ */
+static nixie_status_t prv_menu_access(bool write) {
+    uint16_t* value = &menu.draft[0];
+    setting_id_t id = prv_menu_setting();
+
+    if (menu.group <= MENU_DATE) {
+        return prv_menu_clock_access(write);
+    }
+    if (menu.group == MENU_LIGHT) {
+        return prv_access_light(id, value, write) ? NIXIE_OK : NIXIE_NOT_READY;
+    }
+    if (menu.group == MENU_VOLTAGE) {
+        if (write) {
+            return app_hv_set_voltage(*value) ? NIXIE_OK : NIXIE_NOT_READY;
+        }
+        app_hv_status_t status;
+
+        if (!app_hv_get_status(&status)) {
+            return NIXIE_NOT_READY;
+        }
+        *value = status.target_v;
+        return NIXIE_OK;
+    }
+    if (id <= SETTING_DISPLAY_BLANKING) {
+        app_display_status_t status;
+        uint16_t* field;
+
+        if (!app_display_get_status(&status)) {
+            return NIXIE_NOT_READY;
+        }
+        field = id == SETTING_DISPLAY_BRIGHTNESS
+                    ? &status.brightness_pm
+                    : (id == SETTING_DISPLAY_REFRESH ? &status.refresh_rate_hz : &status.blanking_time_us);
+        if (write) {
+            *field = *value;
+            return app_display_set_parameters(status.brightness_pm, status.refresh_rate_hz, status.blanking_time_us);
+        }
+        *value = *field;
+        return NIXIE_OK;
+    }
+
+    app_ui_effect_settings_t effects = app_ui_get_effect_settings();
+    uint8_t* field = id == SETTING_DISPLAY_EFFECT
+                         ? &effects.effect
+                         : (id == SETTING_DISPLAY_POINTS ? &effects.points : &effects.exercise);
+
+    if (write) {
+        *field = (uint8_t)*value;
+        return app_ui_set_effect_settings(&effects) ? NIXIE_OK : NIXIE_INVALID_ARGUMENT;
+    }
+    *value = *field;
+    return NIXIE_OK;
+}
+
+/**
+ * \brief           Get the number of selectable digits for the current editor
+ * \return          Six clock digits, the scalar width, or one choice cursor
+ */
+static uint8_t prv_menu_cursor_count(void) {
+    if (menu.group <= MENU_DATE) {
+        return APP_UI_TIME_HMS_DIGITS;
+    }
+    uint8_t digits = setting_ranges[prv_menu_setting()].digits;
+
+    return digits == 0U ? 1U : digits;
+}
+
+/**
+ * \brief           Step within a cyclic range, including an initially unlisted choice
+ * \param[in]       value: Current digit or choice
+ * \param[in]       minimum: First value in the range
+ * \param[in]       maximum: Last value in the range
+ * \param[in]       direction: Positive to increment, negative to decrement
+ * \return          Adjacent permitted value
+ */
+static uint16_t prv_step_choice(uint16_t value, uint16_t minimum, uint16_t maximum, int8_t direction) {
+    if (direction > 0) {
+        return value >= minimum && value < maximum ? (uint16_t)(value + 1U) : minimum;
+    }
+    return value > minimum && value <= maximum ? (uint16_t)(value - 1U) : maximum;
+}
+
+/**
+ * \brief           Move menu focus or adjust one draft digit or choice
+ * \param[in]       direction: Positive for RIGHT, negative for LEFT
+ * \param[in]       now: Monotonic time in milliseconds
+ */
+static void prv_menu_step(int8_t direction, uint32_t now) {
+    setting_range_t range;
+    uint16_t* value = &menu.draft[0];
+    uint16_t next;
+    uint8_t digit_pos = menu.cursor;
+
+    if (menu.saving) {
         return;
     }
-    /* Holding a key is activity even at the bounds. Keep unit steps;
-     * accelerate only their rate and never replay missed steps in a burst. */
-    setting_activity_ms = now;
-    uint32_t held_ms = now - setting_hold_started_ms;
-    uint32_t interval_ms = held_ms >= 2500U ? 20U : (held_ms >= 1200U ? 60U : 150U);
-    if (held_ms >= APP_UI_SETTING_REPEAT_DELAY_MS && (uint32_t)(now - setting_last_step_ms) >= interval_ms) {
-        prv_step_setting(adjustment_direction);
-        setting_last_step_ms = now;
+    if (menu.level == MENU_GROUPS) {
+        menu.group = (menu_group_t)prv_step_choice(menu.group, 0U, MENU_GROUP_COUNT - 1U, direction);
+        menu.focus_ms = now;
+        return;
+    }
+    if (menu.level == MENU_ITEMS) {
+        uint8_t last = menu.group == MENU_LIGHT ? SETTING_VOLTAGE - SETTING_LIGHT_EFFECT - 1U
+                                                : SETTING_COUNT - SETTING_DISPLAY_BRIGHTNESS - 1U;
+
+        menu.item = (uint8_t)prv_step_choice(menu.item, 0U, last, direction);
+        menu.focus_ms = now;
+        (void)app_light_set_preview(APP_LIGHT_PREVIEW_NONE);
+        return;
+    }
+    if (menu.group <= MENU_DATE) {
+        uint8_t field = digit_pos / APP_UI_DIGITS_PER_PAIR;
+
+        digit_pos %= APP_UI_DIGITS_PER_PAIR;
+        value = &menu.draft[field];
+        if (menu.group == MENU_TIME) {
+            range = (setting_range_t){0U, field == 0U ? 23U : 59U, APP_UI_DIGITS_PER_PAIR};
+        } else {
+            uint16_t maximum = APP_CLOCK_YEAR_MAX - APP_CLOCK_YEAR_MIN;
+
+            if (field == 0U) {
+                maximum =
+                    app_clock_days_in_month((uint16_t)(APP_CLOCK_YEAR_MIN + menu.draft[2]), (uint8_t)menu.draft[1]);
+            } else if (field == 1U) {
+                maximum = 12U;
+            }
+            range = (setting_range_t){field == 2U ? 0U : 1U, maximum, APP_UI_DIGITS_PER_PAIR};
+        }
+    } else {
+        range = setting_ranges[prv_menu_setting()];
+    }
+
+    if (range.digits == 0U) {
+        next = prv_step_choice(*value, range.minimum, range.maximum, direction);
+    } else {
+        uint32_t place = decimal_places[range.digits - digit_pos - 1U];
+        uint32_t digit = ((uint32_t)*value / place) % 10U;
+        uint32_t base = *value - digit * place;
+        uint32_t maximum = (range.maximum - base) / place;
+        uint32_t minimum = range.minimum > base ? (range.minimum - base + place - 1U) / place : 0U;
+
+        if (maximum >= NIXIE_DIGIT_COUNT) {
+            maximum = NIXIE_DIGIT_COUNT - 1U;
+        }
+        next = (uint16_t)(base +
+                          place * prv_step_choice((uint16_t)digit, (uint16_t)minimum, (uint16_t)maximum, direction));
+    }
+    if (next != *value) {
+        *value = next;
+        menu.changed = true;
+        if (menu.group == MENU_DATE && value != &menu.draft[0]) {
+            uint8_t days =
+                app_clock_days_in_month((uint16_t)(APP_CLOCK_YEAR_MIN + menu.draft[2]), (uint8_t)menu.draft[1]);
+
+            if (menu.draft[0] > days) {
+                menu.draft[0] = days;
+            }
+        }
     }
 }
 
+/**
+ * \brief           Leave the editor and keep a color preview until its item is left
+ * \param[in]       now: Monotonic time in milliseconds
+ */
+static void prv_menu_leave_editor(uint32_t now) {
+    menu.level = (menu.group == MENU_LIGHT || menu.group == MENU_DISPLAY) ? MENU_ITEMS : MENU_GROUPS;
+    menu.saving = false;
+    menu.direction = 0;
+    menu.focus_ms = now;
+}
+
+/**
+ * \brief           Commit the draft, retrying only while publication is busy
+ * \param[in]       now: Monotonic time in milliseconds
+ */
+static void prv_menu_commit(uint32_t now) {
+    nixie_status_t result = menu.changed ? prv_menu_access(true) : NIXIE_OK;
+
+    menu.direction = 0;
+    menu.saving = result == NIXIE_BUSY;
+    if (result == NIXIE_OK) {
+        prv_menu_leave_editor(now);
+    } else if (result != NIXIE_BUSY) {
+        menu.error = true;
+        menu.error_ms = now;
+    }
+}
+
+/**
+ * \brief           Advance to the selected menu level or edit position
+ * \param[in]       now: Monotonic time in milliseconds
+ */
+static void prv_menu_ok(uint32_t now) {
+    menu.focus_ms = now;
+    if (menu.level == MENU_CLOSED) {
+        menu.level = MENU_GROUPS;
+        menu.group = MENU_TIME;
+        menu.activity_ms = now;
+        menu.error = false;
+        return;
+    }
+    if (menu.level == MENU_GROUPS && (menu.group == MENU_LIGHT || menu.group == MENU_DISPLAY)) {
+        menu.level = MENU_ITEMS;
+        menu.item = 0U;
+        return;
+    }
+    if (menu.level == MENU_EDIT) {
+        if (!menu.saving) {
+            if (menu.cursor + 1U == prv_menu_cursor_count()) {
+                prv_menu_commit(now);
+            } else {
+                ++menu.cursor;
+            }
+        }
+        return;
+    }
+    menu.changed = false;
+    if (prv_menu_access(false) != NIXIE_OK) {
+        menu.error = true;
+        menu.error_ms = now;
+        return;
+    }
+    menu.level = MENU_EDIT;
+    menu.cursor = 0U;
+    if (menu.group == MENU_LIGHT) {
+        (void)app_light_set_preview(prv_light_color_slot(prv_menu_setting()));
+    }
+}
+
+/**
+ * \brief           Handle a short Back action at the current level
+ * \param[in]       now: Monotonic time in milliseconds
+ */
+static void prv_menu_back(uint32_t now) {
+    if (menu.level == MENU_EDIT && !menu.saving && menu.cursor > 0U) {
+        --menu.cursor;
+        menu.focus_ms = now;
+    } else if (menu.level == MENU_EDIT) {
+        prv_menu_leave_editor(now);
+    } else if (menu.level == MENU_ITEMS) {
+        menu.level = MENU_GROUPS;
+        menu.focus_ms = now;
+        (void)app_light_set_preview(APP_LIGHT_PREVIEW_NONE);
+    } else {
+        prv_menu_close(now);
+    }
+}
+
+/**
+ * \brief           Route a debounced key event to the normal view or menu
+ * \param[in]       key: Board-independent UI key
+ * \param[in]       event: Press, long press or release
+ */
 void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
-    if (!initialized || (unsigned)key >= APP_UI_KEY_COUNT) {
+    uint32_t now;
+    uint8_t key_mask;
+    bool arrow;
+
+    if (!initialized || (unsigned)key >= APP_UI_KEY_COUNT || (unsigned)event > APP_UI_EVENT_LONG_PRESS) {
         return;
     }
-    uint32_t now = bsp_time_ms();
-    switch (event) {
-        case APP_UI_EVENT_PRESS:
-            if (transition_frame_present) {
-                app_ui_effect_reset();
-            }
-            if (cathode_exercise.requested || cathode_exercise.next_step != 0U) {
-                prv_defer_cathode_exercise(now);
-                last_poll_ms = now - APP_UI_POLL_MS;
-            }
-            if (setting != SETTING_NONE) {
-                setting_activity_ms = now;
-            }
-            if (key == APP_UI_KEY_FN) {
-                fn_short_pending = true;
-            } else if (setting != SETTING_NONE) {
-                if (key == APP_UI_KEY_RIGHT || key == APP_UI_KEY_LEFT) {
-                    adjustment_direction = key == APP_UI_KEY_RIGHT ? 1 : -1;
-                    setting_hold_started_ms = now;
-                    setting_last_step_ms = now;
-                    prv_step_setting(adjustment_direction);
-                } else if (key == APP_UI_KEY_OK) {
-                    prv_finish_adjustment(now);
-                }
-            } else if (key == APP_UI_KEY_RIGHT) {
-                prv_step_screen(1);
-            } else if (key == APP_UI_KEY_LEFT) {
-                prv_step_screen(-1);
-            }
-            (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_VOLUME, APP_UI_BEEP_DURATION_MS);
-            break;
-        case APP_UI_EVENT_LONG_PRESS:
-            if (setting != SETTING_NONE && (key == APP_UI_KEY_LEFT || key == APP_UI_KEY_RIGHT)) {
-                /* Repeat is handled by process(); no hold beep in adjustment. */
-                break;
-            }
-            if (key == APP_UI_KEY_FN && fn_short_pending) {
-                /* A hold enters the editor. Consume RELEASE so it cannot
-                 * also switch the effect or advance the first setting. */
-                fn_short_pending = false;
-                if (setting != SETTING_NONE) {
-                    break;
-                }
-                prv_next_setting(now);
-            }
-            (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_VOLUME, APP_UI_BEEP_DURATION_MS * 4U);
-            break;
-        case APP_UI_EVENT_RELEASE:
-            if ((key == APP_UI_KEY_RIGHT && adjustment_direction > 0) ||
-                (key == APP_UI_KEY_LEFT && adjustment_direction < 0)) {
-                adjustment_direction = 0;
-                setting_activity_ms = now;
-            }
-            if (key == APP_UI_KEY_FN && fn_short_pending) {
-                fn_short_pending = false;
-                if (setting != SETTING_NONE) {
-                    prv_next_setting(now);
-                } else {
-                    prv_step_light_effect();
-                }
-            }
-            break;
-        default:
-            break;
+    now = bsp_time_ms();
+    key_mask = (uint8_t)(1U << key);
+    arrow = key == APP_UI_KEY_LEFT || key == APP_UI_KEY_RIGHT;
+    if (menu.level != MENU_CLOSED) {
+        menu.activity_ms = now;
     }
+    if (event == APP_UI_EVENT_PRESS) {
+        menu.error = false;
+        if (transition_frame_present) {
+            app_ui_effect_reset();
+        }
+        if (cathode_exercise.requested || cathode_exercise.next_step != 0U) {
+            prv_defer_cathode_exercise(now);
+        }
+        last_poll_ms = now - APP_UI_POLL_MS;
+        if (arrow) {
+            int8_t direction = key == APP_UI_KEY_RIGHT ? 1 : -1;
+
+            if (menu.level == MENU_CLOSED) {
+                prv_step_screen(direction);
+            } else {
+                prv_menu_step(direction, now);
+                if (menu.level == MENU_EDIT && !menu.saving) {
+                    menu.direction = direction;
+                    menu.hold_ms = now;
+                    menu.last_step_ms = now;
+                }
+            }
+        } else {
+            pending_menu_keys |= key_mask;
+            menu.direction = 0;
+        }
+        (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_VOLUME, APP_UI_BEEP_DURATION_MS);
+        return;
+    }
+    if (event == APP_UI_EVENT_RELEASE) {
+        if ((key == APP_UI_KEY_LEFT && menu.direction < 0) || (key == APP_UI_KEY_RIGHT && menu.direction > 0)) {
+            menu.direction = 0;
+        }
+        if ((pending_menu_keys & key_mask) != 0U) {
+            pending_menu_keys &= (uint8_t)~key_mask;
+            if (key == APP_UI_KEY_OK) {
+                prv_menu_ok(now);
+            } else {
+                prv_menu_back(now);
+            }
+            last_poll_ms = now - APP_UI_POLL_MS;
+        }
+        return;
+    }
+    if (arrow && menu.level == MENU_EDIT) {
+        return;
+    }
+    if ((pending_menu_keys & key_mask) != 0U) {
+        if (key == APP_UI_KEY_OK && menu.level == MENU_EDIT) {
+            pending_menu_keys &= (uint8_t)~key_mask;
+            if (!menu.saving) {
+                prv_menu_commit(now);
+            }
+        } else if (key == APP_UI_KEY_FN && menu.level != MENU_CLOSED) {
+            pending_menu_keys &= (uint8_t)~key_mask;
+            prv_menu_close(now);
+        }
+    }
+    (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_VOLUME, APP_UI_BEEP_DURATION_MS * 4U);
 }
 
 static void prv_set_point(uint8_t* symbols, uint8_t point) {
@@ -568,7 +920,7 @@ static bool prv_render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, 
 }
 
 /**
- * \brief           Replace any maintenance frame with ordinary UI content
+ * \brief           Present a settings frame or clear temporary content
  * \param[in]       frame: Logical display content.
  */
 static void prv_present_view(const app_display_frame_t* frame) {
@@ -577,14 +929,15 @@ static void prv_present_view(const app_display_frame_t* frame) {
     if (result == NIXIE_OK || result == NIXIE_NOT_READY) {
         cathode_exercise.frame_present = false;
         transition_frame_present = false;
+        menu.frame_present = result == NIXIE_OK && frame->use_profile_output;
     }
 }
 
 /**
- * \brief           Erase a maintenance frame when the regular view is unavailable
+ * \brief           Erase temporary content when the regular view is unavailable
  */
 static void prv_clear_temporary_frame(void) {
-    if (cathode_exercise.frame_present || transition_frame_present) {
+    if (cathode_exercise.frame_present || transition_frame_present || menu.frame_present) {
         app_display_frame_t frame = {.element_count = board->element_count};
 
         memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
@@ -614,8 +967,8 @@ nixie_status_t app_ui_request_cathode_exercise(void) {
     if (cathode_exercise.requested ||
         cathode_exercise.frame_present ||
         manual ||
-        setting != SETTING_NONE ||
-        fn_short_pending) {
+        menu.level != MENU_CLOSED ||
+        pending_menu_keys != 0U) {
         return NIXIE_BUSY;
     }
     cathode_exercise.requested = true;
@@ -642,7 +995,7 @@ static bool prv_run_cathode_exercise(uint32_t now) {
         !cathode_exercise.requested &&
         (cathode_exercise.frame_present ||
          manual ||
-         fn_short_pending ||
+         pending_menu_keys != 0U ||
          screen != SCREEN_TIME ||
          now - cathode_exercise.last_start_ms < APP_UI_CATHODE_INTERVAL_MS ||
          now - screen_started_ms > APP_UI_TIME_MS - step_count * APP_UI_CATHODE_STEP_MS)) {
@@ -707,19 +1060,71 @@ static bool prv_run_cathode_exercise(uint32_t now) {
     cathode_exercise.next_step = step + 1U;
     cathode_exercise.frame_present = true;
     transition_frame_present = false;
+    menu.frame_present = false;
     return true;
 }
 
-static void prv_show_setting(void) {
-    uint8_t value;
-    if (!prv_read_setting_value(setting, &value)) {
-        prv_clear_temporary_frame();
+/**
+ * \brief           Render the current menu level and breathe its focused digit
+ * \param[in]       now: Monotonic time in milliseconds
+ */
+static void prv_show_menu(uint32_t now) {
+    app_display_frame_t frame = {.element_count = board->element_count, .use_profile_output = true};
+    uint8_t focus = layout->digit_count - 1U;
+
+    memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
+    if (menu.error && (uint32_t)(now - menu.error_ms) < APP_UI_MENU_ERROR_MS) {
+        prv_put_pair(frame.symbols, layout->digit_count - APP_UI_DIGITS_PER_PAIR, 0U);
+        prv_present_view(&frame);
         return;
     }
-    app_display_frame_t frame = {.element_count = board->element_count};
-    memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
-    frame.symbols[layout->digits[0]] = (uint8_t)setting;
-    (void)prv_put_unsigned(frame.symbols, value, layout->digit_count);
+    if (menu.level == MENU_GROUPS) {
+        prv_put_pair(frame.symbols, layout->digit_count - APP_UI_DIGITS_PER_PAIR, (uint8_t)(menu.group + 1U));
+    } else if (menu.level == MENU_ITEMS) {
+        frame.symbols[layout->digits[0]] = (uint8_t)(menu.group + 1U);
+        prv_put_pair(frame.symbols, layout->digit_count - APP_UI_DIGITS_PER_PAIR, menu.item + 1U);
+        prv_set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_BOTTOM);
+    } else if (menu.group <= MENU_DATE) {
+        uint8_t start = menu.cursor >= layout->digit_count ? 1U : 0U;
+
+        for (uint8_t idx = 0U; idx < layout->digit_count; idx += APP_UI_DIGITS_PER_PAIR) {
+            prv_put_pair(frame.symbols, idx, (uint8_t)menu.draft[start + idx / APP_UI_DIGITS_PER_PAIR]);
+        }
+        prv_set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_BOTTOM);
+        if (menu.group == MENU_TIME) {
+            prv_set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_TOP);
+        }
+        if (layout->digit_count == APP_UI_TIME_HMS_DIGITS) {
+            prv_set_point(frame.symbols, APP_DISPLAY_POINT_RIGHT_BOTTOM);
+            if (menu.group == MENU_TIME) {
+                prv_set_point(frame.symbols, APP_DISPLAY_POINT_RIGHT_TOP);
+            }
+        }
+        focus = menu.cursor - start * APP_UI_DIGITS_PER_PAIR;
+    } else {
+        uint8_t digits = setting_ranges[prv_menu_setting()].digits;
+
+        if (digits == 0U) {
+            (void)prv_put_unsigned(frame.symbols, menu.draft[0], layout->digit_count);
+        } else {
+            uint8_t start = menu.cursor >= layout->digit_count ? digits - layout->digit_count : 0U;
+            uint8_t position = digits < layout->digit_count ? layout->digit_count - digits : 0U;
+
+            focus = position + menu.cursor - start;
+            for (uint8_t digit = start; digit < digits && position < layout->digit_count; ++digit, ++position) {
+                uint16_t place = decimal_places[digits - digit - 1U];
+
+                frame.symbols[layout->digits[position]] = (uint8_t)(menu.draft[0] / place % 10U);
+            }
+        }
+    }
+    uint32_t phase = (uint32_t)(now - menu.focus_ms) % (2U * APP_UI_MENU_BREATH_HALF_MS);
+    uint32_t envelope = phase * (2U * APP_UI_MENU_BREATH_HALF_MS - phase);
+    uint32_t peak = APP_UI_MENU_BREATH_HALF_MS * APP_UI_MENU_BREATH_HALF_MS - APP_UI_POLL_MS * APP_UI_POLL_MS;
+    uint8_t anode = board->elements[layout->digits[focus]].anode_channel;
+
+    /* Hold full blanking for one poll interval on either side of the midpoint. */
+    frame.attenuation[anode] = envelope >= peak ? UINT8_MAX : (uint8_t)((envelope * UINT8_MAX + peak / 2U) / peak);
     prv_present_view(&frame);
 }
 
@@ -806,6 +1211,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
     if (app_ui_effect_present(&frame, (uint8_t)shown, shown == SCREEN_TIME, now, &transition_frame_present) ==
         NIXIE_OK) {
         cathode_exercise.frame_present = false;
+        menu.frame_present = false;
     }
 }
 
@@ -823,10 +1229,19 @@ void app_ui_process(bool can_render) {
         /* While the scan is stopped, replace the active plan before HV returns. */
         prv_clear_temporary_frame();
     }
-    if (setting != SETTING_NONE) {
-        prv_repeat_adjustment(now);
-        if ((uint32_t)(now - setting_activity_ms) >= APP_UI_SETTING_TIMEOUT_MS) {
-            prv_finish_adjustment(now);
+    if (menu.level != MENU_CLOSED) {
+        if (menu.direction != 0) {
+            uint32_t held_ms = now - menu.hold_ms;
+            uint32_t interval_ms = held_ms >= 2500U ? 20U : (held_ms >= 1200U ? 60U : 150U);
+
+            menu.activity_ms = now;
+            if (held_ms >= APP_UI_MENU_REPEAT_DELAY_MS && (uint32_t)(now - menu.last_step_ms) >= interval_ms) {
+                prv_menu_step(menu.direction, now);
+                menu.last_step_ms = now;
+            }
+        }
+        if ((uint32_t)(now - menu.activity_ms) >= APP_UI_MENU_TIMEOUT_MS) {
+            prv_menu_close(now);
         }
     }
     if (!view_started) {
@@ -843,9 +1258,12 @@ void app_ui_process(bool can_render) {
         return;
     }
     last_poll_ms = now;
-    if (setting != SETTING_NONE) {
+    if (menu.level != MENU_CLOSED) {
+        if (menu.saving) {
+            prv_menu_commit(now);
+        }
         if (can_render) {
-            prv_show_setting();
+            prv_show_menu(now);
         }
         return;
     }

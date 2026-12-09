@@ -89,12 +89,10 @@ nixie_status_t app_ui_request_cathode_exercise(void);
 /* Foreground-only. Input reports PRESS, optionally one LONG_PRESS, then RELEASE.
  * UI chooses the action and sound. Events are handled even when rendering is
  * unavailable; invalid keys/events and calls before initialization are ignored.
- * Short FN cycles effects outside the editor. Long FN enters at setting 1.
- * Inside, short FN on RELEASE selects the next setting: 1 brightness, 2 speed,
- * 3 primary, 4 secondary, then 1 again. Show its ID left and its value right.
- * LEFT/RIGHT edit brightness/speed (0..255) or palette entries (1..16), with silent
- * accelerating hold repeat. OK or 10 seconds of inactivity finish.
- * Changes apply immediately; color preview ends when leaving color settings. */
+ * LEFT/RIGHT browse normal views. OK opens settings; FN returns to time.
+ * In the menu, LEFT/RIGHT choose a group, item or draft value. Short OK advances
+ * and confirms the last digit; long OK confirms the entire draft. Short FN goes
+ * back, and long FN exits without applying unconfirmed edits. */
 void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event);
 
 #endif /* APP_UI_H */

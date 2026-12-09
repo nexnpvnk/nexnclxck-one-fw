@@ -3,9 +3,6 @@
 
 #include <stddef.h>
 
-#define APP_CLOCK_YEAR_MIN 2000U
-#define APP_CLOCK_YEAR_MAX 2099U
-
 /**
  * \brief           Check whether a Gregorian calendar year has a leap day
  * \param[in]       year: Calendar year.
@@ -15,7 +12,13 @@ static bool prv_is_leap_year(uint16_t year) {
     return (year % 4U == 0U) && (year % 100U != 0U || year % 400U == 0U);
 }
 
-static uint8_t prv_days_in_month(uint16_t year, uint8_t month) {
+/**
+ * \brief           Get the number of days in a supported calendar month
+ * \param[in]       year: Full calendar year
+ * \param[in]       month: Calendar month in the range `1..12`
+ * \return          Number of days, or `0` outside the supported calendar
+ */
+uint8_t app_clock_days_in_month(uint16_t year, uint8_t month) {
     static const uint8_t days[] = {
         31U,
         28U,
@@ -31,6 +34,9 @@ static uint8_t prv_days_in_month(uint16_t year, uint8_t month) {
         31U,
     };
 
+    if (year < APP_CLOCK_YEAR_MIN || year > APP_CLOCK_YEAR_MAX || month < 1U || month > 12U) {
+        return 0U;
+    }
     if (month == 2U && prv_is_leap_year(year)) {
         return 29U;
     }
@@ -45,15 +51,7 @@ bool app_clock_datetime_is_valid(const app_clock_datetime_t* datetime) {
         return false;
     }
 
-    if ((datetime->year < APP_CLOCK_YEAR_MIN) || (datetime->year > APP_CLOCK_YEAR_MAX)) {
-        return false;
-    }
-
-    if ((datetime->month < 1U) || (datetime->month > 12U)) {
-        return false;
-    }
-
-    days = prv_days_in_month(datetime->year, datetime->month);
+    days = app_clock_days_in_month(datetime->year, datetime->month);
 
     if ((datetime->day < 1U) || (datetime->day > days)) {
         return false;

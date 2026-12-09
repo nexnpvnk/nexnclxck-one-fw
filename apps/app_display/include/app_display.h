@@ -42,7 +42,8 @@ typedef struct {
      * the whole shared anode; the application must group its elements accordingly. */
     uint16_t blink_elements;
     uint8_t element_count;
-    uint8_t blend; /* Share of the pulse budget for blend_symbols, from 0 to 255. */
+    uint8_t blend;           /* Share of the pulse budget for blend_symbols, from 0 to 255. */
+    bool use_profile_output; /* Render temporary controls at the profile's startup brightness and timing. */
 } app_display_frame_t;
 
 typedef struct {
@@ -67,8 +68,8 @@ const app_display_profile_t* app_display_profile(void);
  * Invalid/BUSY leaves the accepted frame intact. Identical content is a no-op.
  * Frame attenuation scales the working brightness and profile trim. */
 nixie_status_t app_display_present(const app_display_frame_t* frame);
-/* Foreground-only. Update parameters in one validated publication, preserving
- * anode brightness and the current symbols. Brightness applies to all slots. */
+/* Foreground-only. Validate and update the user's scan parameters. A frame
+ * using startup output keeps those levels until normal content is presented. */
 nixie_status_t app_display_set_parameters(uint16_t brightness_pm, uint16_t refresh_rate_hz, uint16_t blanking_time_us);
 bool app_display_get_status(app_display_status_t* status);
 nixie_issue_t app_display_last_issue(void);
