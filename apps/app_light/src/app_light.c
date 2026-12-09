@@ -9,7 +9,10 @@
 
 #define APP_LIGHT_FRAME_MS 33U
 
-static ledfx_rgb_t pixels[BSP_WS2812_MAX_LEDS];
+/* Compare the complete RGB representation without reading padding. */
+_Static_assert(sizeof(bsp_ws2812_rgb_t) == 3U, "WS2812 RGB must contain three packed bytes");
+
+static bsp_ws2812_rgb_t desired_frame[BSP_WS2812_MAX_LEDS];
 static bsp_ws2812_rgb_t last_sent[BSP_WS2812_MAX_LEDS];
 
 static ledfx_config_t config;
@@ -182,15 +185,24 @@ bool app_light_get_status(app_light_status_t* status) {
     return true;
 }
 
+/**
+ * \brief           Advance the effect, prepare changed frames and service the WS2812 transport
+ */
 void app_light_process(void) {
+    size_t frame_size = (size_t)led_count * sizeof(desired_frame[0]);
+    uint32_t errors;
+    uint32_t now;
+    bool transport_busy;
+    bool animated;
+
     if (!initialized) {
         return;
     }
 
     /* Service transfer timeouts even when a static frame has no changes.
      * Read errors afterward so an aborted transfer is retried. */
-    bool transport_busy = bsp_ws2812_is_busy();
-    uint32_t errors = bsp_ws2812_error_count();
+    transport_busy = bsp_ws2812_is_busy();
+    errors = bsp_ws2812_error_count();
 
     if (errors != observed_ws2812_errors) {
         observed_ws2812_errors = errors;
@@ -200,15 +212,14 @@ void app_light_process(void) {
         dirty = true;
     }
 
-    uint32_t now = bsp_time_ms();
-
+    now = bsp_time_ms();
     prv_update_effect_time(now);
 
-    bool animated = preview == APP_LIGHT_PREVIEW_NONE && config.effect != LEDFX_EFFECT_STATIC;
-
+    animated = preview == APP_LIGHT_PREVIEW_NONE && config.effect != LEDFX_EFFECT_STATIC;
     if (dirty || (animated && (uint32_t)(now - last_render_ms) >= APP_LIGHT_FRAME_MS)) {
-
         ledfx_config_t rendered = config;
+        ledfx_rgb_t pixels[BSP_WS2812_MAX_LEDS];
+
         if (preview != APP_LIGHT_PREVIEW_NONE) {
             rendered.effect = LEDFX_EFFECT_STATIC;
             rendered.primary = preview == APP_LIGHT_PREVIEW_PRIMARY ? config.primary : config.secondary;
@@ -217,45 +228,19 @@ void app_light_process(void) {
             return;
         }
 
-        last_render_ms = now;
-        dirty = false;
-
-        /* Compare the desired frame against the last
-         * frame accepted by the physical transport. */
-        pending = !have_sent;
-
-        for (uint8_t idx = 0U; idx < led_count && !pending; ++idx) {
+        for (uint8_t idx = 0U; idx < led_count; ++idx) {
             ledfx_rgb_t color = ledfx_color_scale(pixels[idx], brightness);
 
-            if (color.r != last_sent[idx].r || color.g != last_sent[idx].g || color.b != last_sent[idx].b) {
-                pending = true;
-            }
+            desired_frame[idx] = (bsp_ws2812_rgb_t){color.r, color.g, color.b};
         }
+
+        pending = !have_sent || memcmp(desired_frame, last_sent, frame_size) != 0;
+        last_render_ms = now;
+        dirty = false;
     }
 
-    if (!pending || transport_busy) {
-        return;
-    }
-
-    /*
-     * BSP copies the frame before returning.
-     * A temporary stack buffer is therefore sufficient.
-     */
-    bsp_ws2812_rgb_t output[BSP_WS2812_MAX_LEDS];
-
-    for (uint8_t idx = 0U; idx < led_count; ++idx) {
-        ledfx_rgb_t color = ledfx_color_scale(pixels[idx], brightness);
-
-        output[idx] = (bsp_ws2812_rgb_t){
-            .r = color.r,
-            .g = color.g,
-            .b = color.b,
-        };
-    }
-
-    if (bsp_ws2812_show(output, led_count)) {
-        memcpy(last_sent, output, (size_t)led_count * sizeof(output[0]));
-
+    if (pending && !transport_busy && bsp_ws2812_show(desired_frame, led_count)) {
+        memcpy(last_sent, desired_frame, frame_size);
         have_sent = true;
         pending = false;
     }
