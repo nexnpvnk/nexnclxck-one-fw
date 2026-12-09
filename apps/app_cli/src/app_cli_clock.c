@@ -23,12 +23,6 @@ static const WshShellOption_t clock_set_opts[] = {
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
-static const WshShellOption_t clock_invalidate_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_ADMIN, "Invalidate stored clock state")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
 static const char* const clock_weekday_names[] = {
     "???",
     "Mon",
@@ -167,17 +161,10 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
 
     WSH_SHELL_PRINT_SYS(
         "RTC      : %s\n"
-        "SOURCE   : %s\n"
-        "Calendar : %s\n",
+        "SOURCE   : %s\n",
         status.rtc_ready ? "ready" : "not ready",
-        status.source_ready ? "ready" : "not ready",
-        status.datetime_valid ? "valid" : "not set"
+        status.source_ready ? "ready" : "not ready"
     );
-
-    if (!status.datetime_valid) {
-        WSH_SHELL_PRINT_WARN("Clock is not set\n");
-        WSH_SHELL_PRINT_SYS("Use: clock set -d YYYY-MM-DD -t HH:MM:SS (years 2000..2099)\n");
-    }
 
     if (!app_clock_get(&datetime)) {
         WSH_SHELL_PRINT_ERR("Failed to read RTC date and time\n");
@@ -252,37 +239,6 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
 
-/**
- * \brief           Invalidate the stored clock state after validating command syntax
- * \param[in]       cmd: Command descriptor
- * \param[in]       argc: Argument count
- * \param[in]       argv: Argument vector
- * \param[in]       ctx: Shell context
- * \return          Shell command result
- */
-static WSH_SHELL_RET_STATE_t prv_invalidate_handler(
-    const WshShellCmd_t* cmd,
-    WshShell_Size_t argc,
-    const WshShell_Char_t* argv[],
-    void* ctx
-) {
-    app_cli_args_result_t args_result = app_cli_collect_args(cmd, argc, argv, ctx, NULL, 0U);
-
-    if (args_result != APP_CLI_ARGS_READY) {
-        return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-
-    if (!app_clock_invalidate()) {
-        WSH_SHELL_PRINT_ERR("Failed to invalidate clock\n");
-
-        return WSH_SHELL_RET_STATE_ERROR;
-    }
-
-    WSH_SHELL_PRINT_INFO("Clock state invalidated\n");
-
-    return WSH_SHELL_RET_STATE_SUCCESS;
-}
-
 static const WshShellCmd_t clock_set_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "set",
@@ -292,19 +248,7 @@ static const WshShellCmd_t clock_set_cmd = {
     .Handler = prv_set_handler,
 };
 
-static const WshShellCmd_t clock_invalidate_cmd = {
-    .Groups = WSH_SHELL_CMD_GROUP_LOW_LEVEL,
-    .Name = "invalidate",
-    .Descr = "Invalidate current RTC date and time",
-    .Options = clock_invalidate_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(clock_invalidate_opts),
-    .Handler = prv_invalidate_handler,
-};
-
-static const WshShellCmd_t* const clock_subcommands[] = {
-    &clock_set_cmd,
-    &clock_invalidate_cmd,
-};
+static const WshShellCmd_t* const clock_subcommands[] = {&clock_set_cmd};
 
 const WshShellCmd_t app_cli_clock_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,

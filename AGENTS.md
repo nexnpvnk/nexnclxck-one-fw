@@ -39,7 +39,7 @@ explicitly requested. Authorization applies only to the requested actions.
 - Use the public API of the module that owns the operation. A forwarding
   implementation can preserve that boundary by hiding the backend or private
   state. Preserve the boundary when simplifying a call site. For example,
-  the `clock` command clears the time-set marker through `app_clock`. Only
+  the `clock set` command sets the calendar through `app_clock`. Only
   `app_clock` needs the RTC driver for that operation.
 - Use the existing function directly or keep the expression local when it
   already conveys the same intent at the same level of abstraction. Avoid

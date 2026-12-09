@@ -32,13 +32,11 @@ typedef struct {
 typedef struct {
     bool rtc_ready;
     bool source_ready;
-    bool datetime_valid; /* User-set marker, independent of calendar field validation. */
 } app_clock_status_t;
 
-/* Read the running RTC, including when the time-set marker is absent. */
+/* Read a consistent calendar snapshot from the running RTC. */
 bool app_clock_get(app_clock_datetime_t* datetime);
 bool app_clock_set(const app_clock_datetime_t* datetime);
-bool app_clock_invalidate(void);
 /* Pure calendar validation (2000..2099); does not access the RTC. */
 bool app_clock_datetime_is_valid(const app_clock_datetime_t* datetime);
 

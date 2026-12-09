@@ -71,7 +71,6 @@ void bsp_rtc_hw_init(void) {
 }
 
 #define BSP_RTC_YEAR_BASE 2000U
-#define BSP_RTC_BKP_MAGIC 0x434C4B31U /* "CLK1" */
 
 static uint8_t prv_from_bcd(uint32_t value) {
     return (uint8_t)((value >> 4U) * 10U + (value & 15U));
@@ -123,29 +122,17 @@ bool bsp_rtc_write(const bsp_rtc_datetime_t* datetime) {
         datetime->second > 59U) {
         return false;
     }
-    PWR->CR |= PWR_CR_DBP;
-    RTC->BKP0R = 0U;
     if (!prv_rtc_begin_update()) {
         return false;
     }
-    /* Date and time form one update; validity is published only after synchronization. */
+    /* Date and time are written in the same INIT session. */
     RTC->TR = (prv_to_bcd(datetime->hour) << RTC_TR_HU_Pos) | (prv_to_bcd(datetime->minute) << RTC_TR_MNU_Pos) |
               (prv_to_bcd(datetime->second) << RTC_TR_SU_Pos);
     RTC->DR = (prv_to_bcd(datetime->year - BSP_RTC_YEAR_BASE) << RTC_DR_YU_Pos) |
               ((uint32_t)datetime->weekday << RTC_DR_WDU_Pos) | (prv_to_bcd(datetime->month) << RTC_DR_MU_Pos) |
               (prv_to_bcd(datetime->day) << RTC_DR_DU_Pos);
     RTC->CR |= RTC_CR_COE | RTC_CR_COSEL;
-    if (!prv_rtc_end_update()) {
-        return false;
-    }
-    RTC->BKP0R = BSP_RTC_BKP_MAGIC;
-    return true;
-}
-
-bool bsp_rtc_invalidate(void) {
-    PWR->CR |= PWR_CR_DBP;
-    RTC->BKP0R = 0U;
-    return RTC->BKP0R == 0U;
+    return prv_rtc_end_update();
 }
 
 bool bsp_rtc_get_status(bsp_rtc_status_t* status) {
@@ -154,6 +141,5 @@ bool bsp_rtc_get_status(bsp_rtc_status_t* status) {
     }
     status->ready = ready;
     status->source_ready = (RCC->BDCR & RCC_BDCR_LSERDY) != 0U;
-    status->time_set = status->ready && RTC->BKP0R == BSP_RTC_BKP_MAGIC;
     return true;
 }

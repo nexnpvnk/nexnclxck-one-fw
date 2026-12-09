@@ -158,14 +158,6 @@ bool app_clock_set(const app_clock_datetime_t* datetime) {
     return bsp_rtc_write(&bsp_rtc_datetime);
 }
 
-/**
- * \brief           Clear the time-set marker while leaving the clock running
- * \return          `true` if the marker is cleared, otherwise `false`.
- */
-bool app_clock_invalidate(void) {
-    return bsp_rtc_invalidate();
-}
-
 bool app_clock_get_status(app_clock_status_t* status) {
     bsp_rtc_status_t bsp_rtc_status;
 
@@ -180,8 +172,6 @@ bool app_clock_get_status(app_clock_status_t* status) {
     status->rtc_ready = bsp_rtc_status.ready;
 
     status->source_ready = bsp_rtc_status.source_ready;
-
-    status->datetime_valid = bsp_rtc_status.time_set;
 
     return true;
 }
