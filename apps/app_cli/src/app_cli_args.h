@@ -40,6 +40,9 @@ app_cli_args_result_t app_cli_collect_args(
     size_t value_count
 );
 
+/* Exact match in a shell enum. Use current when text is NULL, UINT8_MAX when invalid. */
+uint8_t app_cli_enum_index(const WshShellOptionEnum_t* choices, const char* text, uint8_t current);
+
 /* A missing option leaves the destination unchanged and returns true. */
 bool app_cli_read_optional_decimal(
     const char* text,

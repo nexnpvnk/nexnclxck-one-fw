@@ -2,7 +2,6 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 
 #include "app_cli_args.h"
 #include "app_light.h"
@@ -44,16 +43,6 @@ static const WshShellOption_t set_opts[] = {
      )},
     {OPT_END, WSH_SHELL_OPT_END()},
 };
-
-static bool prv_parse_effect(const char* text, ledfx_effect_t* effect) {
-    for (unsigned effect_idx = 0U; effect_idx < LEDFX_EFFECT_COUNT; ++effect_idx) {
-        if (strcmp(text, ledfx_effect_names[effect_idx]) == 0) {
-            *effect = (ledfx_effect_t)effect_idx;
-            return true;
-        }
-    }
-    return false;
-}
 
 /**
  * \brief           Parse a color written as exactly six hexadecimal digits after `0x` or `0X`
@@ -209,9 +198,14 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         WSH_SHELL_PRINT_ERR("Lighting unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    if (values[OPT_EFFECT] != NULL && !prv_parse_effect(values[OPT_EFFECT], &desired.effect)) {
-        WSH_SHELL_PRINT_WARN("Unknown --effect; see light set --help\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
+    if (values[OPT_EFFECT] != NULL) {
+        uint8_t effect = app_cli_enum_index(&effect_choices, values[OPT_EFFECT], (uint8_t)desired.effect);
+
+        if (effect == UINT8_MAX) {
+            WSH_SHELL_PRINT_WARN("Unknown --effect; see light set --help\n");
+            return WSH_SHELL_RET_STATE_ERR_PARAM;
+        }
+        desired.effect = (ledfx_effect_t)effect;
     }
     if (values[OPT_PRIMARY] != NULL && !prv_parse_color(values[OPT_PRIMARY], &desired.primary)) {
         WSH_SHELL_PRINT_WARN("Invalid primary color: expected 0xRRGGBB\n");

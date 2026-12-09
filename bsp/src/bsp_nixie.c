@@ -16,6 +16,8 @@ static const pin_t cathodes[] = {BSP_NIXIE_CATHODE_BINDINGS};
 enum {
     ANODE_COUNT = sizeof(anodes) / sizeof(anodes[0]),
     CATHODE_COUNT = sizeof(cathodes) / sizeof(cathodes[0]),
+    MAX_PULSES_PER_ANODE = 2U,
+    BLEND_MIN_BLANK_US = 600U,
 };
 
 static const nixie_caps_t caps = {
@@ -30,16 +32,15 @@ _Static_assert(CATHODE_COUNT == 16U, "Carrier has sixteen cathodes");
 typedef struct {
     uint32_t cathode_b;
     uint32_t cathode_c;
-    GPIO_TypeDef* anode_port;
-    uint16_t anode_pin;
+    const pin_t* anode;
+    uint16_t off_us;
     uint16_t on_us;
 } hw_slot_t;
 
 typedef struct {
-    uint16_t slot_us;
+    uint16_t rtc_slots; /* Lit slots gated by PC13; dark slots keep their time. */
     uint8_t slot_count;
-    uint8_t rtc_slots; /* Lit slots gated by PC13; dark slots keep their time. */
-    hw_slot_t slots[ANODE_COUNT];
+    hw_slot_t slots[ANODE_COUNT * MAX_PULSES_PER_ANODE];
 } hw_plan_t;
 
 /* Only IRQ reads the active plan. Foreground writes the other one exclusively,
@@ -104,28 +105,24 @@ static void prv_illuminate_slot(void) {
     GPIOB->BSRR = slot->cathode_b;
     GPIOC->BSRR = slot->cathode_c;
     __DSB();
-    slot->anode_port->BSRR = slot->anode_pin;
+    slot->anode->port->BSRR = slot->anode->pin;
     __DSB();
     waiting_for_on = false;
     prv_arm_phase(slot->on_us);
 }
 
-/* All unused PWM time precedes the pulse, so off_us is at least the configured
- * TLP127 blanking time. Dark slots still reserve their complete duration. */
+/* Anodes are off before every phase. RTC-gated pulses keep their full duration. */
 static void prv_begin_slot(void) {
     const hw_plan_t* plan = &plans[active];
     const hw_slot_t* slot = &plan->slots[slot_index];
     if (slot->on_us == 0U || ((plan->rtc_slots & (1U << slot_index)) != 0U && !rtc_phase_on)) {
         waiting_for_on = false;
-        prv_arm_phase(plan->slot_us);
+        prv_arm_phase(slot->off_us + slot->on_us);
+    } else if (slot->off_us == 0U) {
+        prv_illuminate_slot();
     } else {
-        uint16_t off_us = plan->slot_us - slot->on_us;
-        if (off_us == 0U) {
-            prv_illuminate_slot();
-        } else {
-            waiting_for_on = true;
-            prv_arm_phase(off_us);
-        }
+        waiting_for_on = true;
+        prv_arm_phase(slot->off_us);
     }
 }
 
@@ -181,17 +178,56 @@ const nixie_caps_t* bsp_nixie_caps(void) {
     return &caps;
 }
 
-nixie_status_t bsp_nixie_present(const nixie_plan_t* plan, uint16_t rtc_anodes) {
+/**
+ * \brief           Append one precomputed GPIO pulse to the offline hardware plan
+ * \param[in,out]   target: Inactive plan with room for this pulse.
+ * \param[in]       anode: Logical anode channel.
+ * \param[in]       cathode_mask: Logical cathodes to enable.
+ * \param[in]       off_us: Pause before selecting the cathodes.
+ * \param[in]       on_us: Time with the anode energized.
+ * \param[in]       rtc_anodes: Anodes gated by the RTC.
+ */
+static void prv_append_slot(
+    hw_plan_t* target,
+    uint8_t anode,
+    uint16_t cathode_mask,
+    uint16_t off_us,
+    uint16_t on_us,
+    uint16_t rtc_anodes
+) {
+    uint8_t index = target->slot_count++;
+    hw_slot_t* slot = &target->slots[index];
+    uint32_t gpio_b_set = 0U;
+    uint32_t gpio_c_set = 0U;
+
+    for (uint8_t channel = 0U; channel < caps.cathode_count; ++channel) {
+        if ((cathode_mask & (1U << channel)) != 0U) {
+            if (cathodes[channel].port == GPIOB) {
+                gpio_b_set |= cathodes[channel].pin;
+            } else {
+                gpio_c_set |= cathodes[channel].pin;
+            }
+        }
+    }
+    slot->cathode_b = gpio_b_set | ((BSP_NIXIE_CATHODE_B_MASK & ~gpio_b_set) << 16U);
+    slot->cathode_c = gpio_c_set | ((BSP_NIXIE_CATHODE_C_MASK & ~gpio_c_set) << 16U);
+    slot->anode = &anodes[anode];
+    slot->off_us = off_us;
+    slot->on_us = on_us;
+    if (on_us != 0U && (rtc_anodes & (1U << anode)) != 0U) {
+        target->rtc_slots |= (uint16_t)(1U << index);
+    }
+}
+
+nixie_status_t bsp_nixie_present(const nixie_plan_t* plan, uint8_t blend, uint16_t rtc_anodes) {
+    uint16_t anode_mask;
+
     if (__get_IPSR() != 0U || __get_PRIMASK() != 0U || !initialized || shutdown_latched) {
         return NIXIE_NOT_READY;
     }
-    nixie_status_t result = nixie_validate_plan(plan, &caps);
+    nixie_status_t result = nixie_validate_plan(plan, &caps, &anode_mask);
     if (result != NIXIE_OK) {
         return result;
-    }
-    uint16_t anode_mask = 0U;
-    for (uint8_t slot_idx = 0U; slot_idx < plan->slot_count; ++slot_idx) {
-        anode_mask |= (uint16_t)(1U << plan->slots[slot_idx].anode);
     }
     if ((rtc_anodes & ~anode_mask) != 0U) {
         return NIXIE_INVALID_WIRING;
@@ -205,32 +241,39 @@ nixie_status_t bsp_nixie_present(const nixie_plan_t* plan, uint16_t rtc_anodes) 
         return NIXIE_BUSY;
     }
     hw_plan_t* target = &plans[next];
-    target->slot_us = plan->slot_us;
-    target->slot_count = plan->slot_count;
+    uint16_t blend_blank_us = plan->timing.blanking_time_us;
+    if (blend_blank_us < BLEND_MIN_BLANK_US) {
+        blend_blank_us = BLEND_MIN_BLANK_US;
+    }
+    target->slot_count = 0U;
     target->rtc_slots = 0U;
     for (uint8_t slot_idx = 0U; slot_idx < plan->slot_count; ++slot_idx) {
         const nixie_slot_t* source = &plan->slots[slot_idx];
-        if (source->on_us != 0U && (rtc_anodes & (1U << source->anode)) != 0U) {
-            target->rtc_slots |= (uint8_t)(1U << slot_idx);
+        uint16_t cathode_mask = source->cathodes;
+        uint16_t blend_us = 0U;
+        uint16_t on_us;
+
+        if (blend != 0U) {
+            blend_us = ((uint32_t)source->on_us * blend + UINT8_MAX / 2U) / UINT8_MAX;
         }
-        target->slots[slot_idx] = (hw_slot_t){
-            .anode_port = anodes[source->anode].port,
-            .anode_pin = (uint16_t)anodes[source->anode].pin,
-            .on_us = source->on_us,
-        };
-        uint32_t gpio_b_set = 0U;
-        uint32_t gpio_c_set = 0U;
-        for (uint8_t channel = 0U; channel < caps.cathode_count; ++channel) {
-            if ((source->cathodes & (1U << channel)) != 0U) {
-                if (cathodes[channel].port == GPIOB) {
-                    gpio_b_set |= cathodes[channel].pin;
-                } else {
-                    gpio_c_set |= cathodes[channel].pin;
-                }
+        /* With an odd denominator the two rounded shares sum to the original budget. */
+        on_us = (source->lit_pulses & NIXIE_PULSE_PRIMARY) != 0U ? source->on_us - blend_us : 0U;
+        if ((source->lit_pulses & NIXIE_PULSE_BLEND) == 0U) {
+            blend_us = 0U;
+        }
+        if (blend_us != 0U && (on_us == 0U || cathode_mask == source->blend_cathodes)) {
+            cathode_mask = source->blend_cathodes;
+            on_us += blend_us;
+            blend_us = 0U;
+        }
+        /* Distribute the original PWM budget. Only the second pulse needs extra time. */
+        prv_append_slot(target, source->anode, cathode_mask, plan->slot_us - on_us - blend_us, on_us, rtc_anodes);
+        if (blend_us != 0U) {
+            if (blend_us > UINT16_MAX - blend_blank_us) {
+                return NIXIE_INVALID_TIMING;
             }
+            prv_append_slot(target, source->anode, source->blend_cathodes, blend_blank_us, blend_us, rtc_anodes);
         }
-        target->slots[slot_idx].cathode_b = gpio_b_set | ((BSP_NIXIE_CATHODE_B_MASK & ~gpio_b_set) << 16U);
-        target->slots[slot_idx].cathode_c = gpio_c_set | ((BSP_NIXIE_CATHODE_C_MASK & ~gpio_c_set) << 16U);
     }
     key = __get_PRIMASK();
     __disable_irq();

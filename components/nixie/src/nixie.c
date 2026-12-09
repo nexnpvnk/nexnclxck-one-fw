@@ -84,7 +84,14 @@ nixie_status_t nixie_validate_board(const nixie_board_t* board, const nixie_caps
     return prv_report(issue, NIXIE_OK, UINT8_MAX);
 }
 
-nixie_status_t nixie_validate_plan(const nixie_plan_t* plan, const nixie_caps_t* caps) {
+/**
+ * \brief           Validate wiring and pulse limits before publishing a scan plan
+ * \param[in]       plan: Logical scan plan.
+ * \param[in]       caps: Carrier limits.
+ * \param[out]      used_anodes: Optional mask of all scheduled anodes, written on success.
+ * \return          NIXIE_OK or the reason the plan cannot be published.
+ */
+nixie_status_t nixie_validate_plan(const nixie_plan_t* plan, const nixie_caps_t* caps, uint16_t* used_anodes) {
     if (!prv_valid_caps(caps) || plan == NULL || plan->slot_count == 0U || plan->slot_count > caps->anode_count) {
         return NIXIE_INVALID_ARGUMENT;
     }
@@ -99,17 +106,57 @@ nixie_status_t nixie_validate_plan(const nixie_plan_t* plan, const nixie_caps_t*
         const nixie_slot_t* slot = &plan->slots[slot_idx];
         if (slot->anode >= caps->anode_count ||
             (anodes & (1U << slot->anode)) != 0U ||
-            ((uint32_t)slot->cathodes >> caps->cathode_count) != 0U) {
+            ((uint32_t)(slot->cathodes | slot->blend_cathodes) >> caps->cathode_count) != 0U) {
             return NIXIE_INVALID_WIRING;
         }
         anodes |= (uint16_t)(1U << slot->anode);
         if (slot->on_us > max_on) {
             return NIXIE_INVALID_TIMING;
         }
+        if ((slot->lit_pulses & ~(NIXIE_PULSE_PRIMARY | NIXIE_PULSE_BLEND)) != 0U) {
+            return NIXIE_INVALID_ARGUMENT;
+        }
+    }
+    if (used_anodes != NULL) {
+        *used_anodes = anodes;
     }
     return NIXIE_OK;
 }
 
+/**
+ * \brief           Resolve one symbol to a carrier cathode mask
+ * \param[in]       element: Element with an already validated tube and wiring.
+ * \param[in]       id: Requested symbol ID or NIXIE_SYMBOL_BLANK.
+ * \return          The mask, or UINT32_MAX if the requested symbol is unavailable.
+ */
+static uint32_t prv_symbol_mask(const nixie_element_t* element, uint8_t id) {
+    const nixie_tube_t* tube = element->tube;
+
+    if (id == NIXIE_SYMBOL_BLANK) {
+        return 0U;
+    }
+    for (uint8_t idx = 0U; idx < tube->symbol_count; ++idx) {
+        const nixie_symbol_t* symbol = &tube->symbols[idx];
+
+        if (symbol->id == id) {
+            uint8_t channel = element->cathode_channels[symbol->cathode];
+
+            return channel == NIXIE_CHANNEL_FIXED ? 0U : 1UL << channel;
+        }
+    }
+    return UINT32_MAX;
+}
+
+/**
+ * \brief           Compile both symbol sets against a single geometry and PWM budget
+ * \param[in]       board: Display elements and their carrier wiring.
+ * \param[in]       timing: Full scan frequency and blanking interval.
+ * \param[in]       frame: Logical symbols, dots and brightness.
+ * \param[in]       caps: Carrier limits.
+ * \param[out]      plan: Generated scan plan, usable only after success.
+ * \param[out]      issue: Optional details for a rejected frame.
+ * \return          NIXIE_OK or the reason the frame cannot be compiled.
+ */
 nixie_status_t nixie_compile(
     const nixie_board_t* board,
     const nixie_timing_t* timing,
@@ -118,7 +165,11 @@ nixie_status_t nixie_compile(
     nixie_plan_t* plan,
     nixie_issue_t* issue
 ) {
-    if (timing == NULL || frame == NULL || plan == NULL || frame->brightness_pm > NIXIE_BRIGHTNESS_MAX) {
+    if (timing == NULL ||
+        frame == NULL ||
+        frame->symbols == NULL ||
+        plan == NULL ||
+        frame->brightness_pm > NIXIE_BRIGHTNESS_MAX) {
         return prv_report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
     }
     nixie_status_t result = nixie_validate_board(board, caps, issue);
@@ -130,47 +181,52 @@ nixie_status_t nixie_compile(
     }
     plan->timing = *timing;
     plan->slot_count = 0U;
+    /* Each entry is one-based. Zero means the anode has no slot yet. */
     uint8_t anode_slots[NIXIE_MAX_ANODES] = {0U};
-    uint16_t anodes = 0U;
-    uint16_t lit_anodes = 0U;
     /* Reserve anodes and combine their selected cathodes in one board pass.
      * Dark elements still reserve the slot, preserving the scan period. */
     for (uint8_t element_idx = 0U; element_idx < board->element_count; ++element_idx) {
         const nixie_element_t* element = &board->elements[element_idx];
+        nixie_slot_t* slot;
+        uint32_t mask;
+        uint32_t dot_mask;
         uint8_t anode = element->anode_channel;
-        uint16_t bit = (uint16_t)(1U << anode);
-        if ((anodes & bit) == 0U) {
+        uint8_t slot_number = anode_slots[anode];
+        uint8_t symbol = frame->symbols[element_idx];
+        bool dot = (frame->dot_elements & (1U << element_idx)) != 0U;
+
+        if (slot_number == 0U) {
             if (frame->anode_brightness_pm[anode] > NIXIE_BRIGHTNESS_MAX) {
                 return prv_report(issue, NIXIE_INVALID_ARGUMENT, element_idx);
             }
-            anode_slots[anode] = plan->slot_count;
             plan->slots[plan->slot_count++] = (nixie_slot_t){.anode = anode};
-            anodes |= bit;
+            slot_number = plan->slot_count;
+            anode_slots[anode] = slot_number;
         }
-        bool dot = (frame->dot_elements & (1U << element_idx)) != 0U;
-        if (frame->symbols[element_idx] == NIXIE_SYMBOL_BLANK && !dot) {
-            continue;
-        }
-        const nixie_tube_t* tube = element->tube;
-        bool found_symbol = frame->symbols[element_idx] == NIXIE_SYMBOL_BLANK;
-        bool found_dot = !dot;
-        for (uint8_t symbol_idx = 0U; symbol_idx < tube->symbol_count; ++symbol_idx) {
-            const nixie_symbol_t* symbol = &tube->symbols[symbol_idx];
-            bool selected = symbol->id == frame->symbols[element_idx];
-            bool selected_dot = dot && symbol->id == NIXIE_SYMBOL_DOT;
-            found_symbol |= selected;
-            found_dot |= selected_dot;
-            if (selected || selected_dot) {
-                uint8_t channel = element->cathode_channels[symbol->cathode];
-                if (channel != NIXIE_CHANNEL_FIXED) {
-                    plan->slots[anode_slots[anode]].cathodes |= (uint16_t)(1U << channel);
-                }
-            }
-        }
-        if (!found_symbol || !found_dot) {
+        slot = &plan->slots[slot_number - 1U];
+        dot_mask = dot ? prv_symbol_mask(element, NIXIE_SYMBOL_DOT) : 0U;
+        mask = prv_symbol_mask(element, symbol) | dot_mask;
+        if (mask > UINT16_MAX) {
             return prv_report(issue, NIXIE_INVALID_SYMBOL, element_idx);
         }
-        lit_anodes |= bit;
+        if (symbol != NIXIE_SYMBOL_BLANK || dot) {
+            slot->cathodes |= (uint16_t)mask;
+            slot->lit_pulses |= NIXIE_PULSE_PRIMARY;
+        }
+        if (frame->blend_symbols != NULL) {
+            uint8_t alternate = frame->blend_symbols[element_idx];
+
+            if (alternate != symbol) {
+                mask = prv_symbol_mask(element, alternate) | dot_mask;
+                if (mask > UINT16_MAX) {
+                    return prv_report(issue, NIXIE_INVALID_SYMBOL, element_idx);
+                }
+            }
+            if (alternate != NIXIE_SYMBOL_BLANK || dot) {
+                slot->blend_cathodes |= (uint16_t)mask;
+                slot->lit_pulses |= NIXIE_PULSE_BLEND;
+            }
+        }
     }
     uint32_t rate = (uint32_t)timing->refresh_rate_hz * plan->slot_count;
     if (rate == 0U) {
@@ -184,12 +240,13 @@ nixie_status_t nixie_compile(
     uint32_t budget = slot_us - timing->blanking_time_us;
     for (uint8_t slot_idx = 0U; slot_idx < plan->slot_count; ++slot_idx) {
         nixie_slot_t* slot = &plan->slots[slot_idx];
-        if ((lit_anodes & (1U << slot->anode)) != 0U) {
+        if (slot->lit_pulses != 0U) {
             uint32_t brightness =
-                ((uint32_t)frame->brightness_pm * frame->anode_brightness_pm[slot->anode] + 500U) / 1000U;
+                ((uint32_t)frame->brightness_pm * frame->anode_brightness_pm[slot->anode] + NIXIE_BRIGHTNESS_MAX / 2U) /
+                NIXIE_BRIGHTNESS_MAX;
             /* All selected cathodes share the anode PWM. A pulse quantized to
              * zero stays dark without removing the slot from the scan. */
-            slot->on_us = (uint16_t)((budget * brightness + 500U) / 1000U);
+            slot->on_us = (uint16_t)((budget * brightness + NIXIE_BRIGHTNESS_MAX / 2U) / NIXIE_BRIGHTNESS_MAX);
         }
     }
     return prv_report(issue, NIXIE_OK, UINT8_MAX);

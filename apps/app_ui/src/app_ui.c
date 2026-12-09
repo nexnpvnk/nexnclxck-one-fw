@@ -5,6 +5,7 @@
 #include "app_display.h"
 #include "app_light.h"
 #include "app_sound.h"
+#include "app_ui_effects.h"
 #include "bsp_time.h"
 
 #include <stddef.h>
@@ -17,11 +18,10 @@
 
 #define APP_UI_CATHODE_INTERVAL_MS 300000U
 #define APP_UI_CATHODE_POLL_MS     10U
-#define APP_UI_CATHODE_DIGITS      10U
 #define APP_UI_CATHODE_STEP_MS     250U
 
 _Static_assert(
-    (APP_UI_CATHODE_DIGITS + 1U) * APP_UI_CATHODE_STEP_MS <= APP_UI_TIME_MS,
+    APP_DISPLAY_MAX_DIGITS*(NIXIE_DIGIT_COUNT + 1U) * APP_UI_CATHODE_STEP_MS <= APP_UI_TIME_MS,
     "Cathode exercise must fit the time screen"
 );
 
@@ -100,12 +100,14 @@ static int8_t adjustment_direction;
 static uint32_t setting_activity_ms;
 static uint32_t setting_hold_started_ms;
 static uint32_t setting_last_step_ms;
+static bool transition_frame_present;
 
 static struct {
     uint32_t last_start_ms;
     uint32_t step_started_ms;
     uint16_t dot_elements;
     uint8_t next_step; /* Zero while idle. */
+    uint8_t mode;
     bool requested;
     bool frame_present; /* An exercise frame is still the accepted content. */
 } cathode_exercise;
@@ -145,9 +147,10 @@ static nixie_status_t prv_validate_layout(
     if (layout == NULL) {
         return prv_report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
     }
-    if ((layout->digit_count != 4U && layout->digit_count != 6U) ||
-        (layout->digit_count == 4U && (layout->points[APP_DISPLAY_POINT_RIGHT_TOP] != NIXIE_CHANNEL_UNASSIGNED ||
-                                       layout->points[APP_DISPLAY_POINT_RIGHT_BOTTOM] != NIXIE_CHANNEL_UNASSIGNED))) {
+    if ((layout->digit_count != APP_UI_TIME_HM_DIGITS && layout->digit_count != APP_UI_TIME_HMS_DIGITS) ||
+        (layout->digit_count == APP_UI_TIME_HM_DIGITS &&
+         (layout->points[APP_DISPLAY_POINT_RIGHT_TOP] != NIXIE_CHANNEL_UNASSIGNED ||
+          layout->points[APP_DISPLAY_POINT_RIGHT_BOTTOM] != NIXIE_CHANNEL_UNASSIGNED))) {
         return prv_report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
     }
     uint16_t used = 0U;
@@ -172,7 +175,7 @@ static nixie_status_t prv_validate_layout(
         if ((separator_anodes & digit_anodes) != 0U) {
             return prv_report(issue, NIXIE_INVALID_WIRING, element_idx);
         }
-        uint16_t required = digit ? 0x3FFU : (1U << NIXIE_SYMBOL_ON);
+        uint16_t required = digit ? (1U << NIXIE_DIGIT_COUNT) - 1U : 1U << NIXIE_SYMBOL_ON;
         if ((prv_available_symbols(board->elements[element_idx].tube) & required) != required) {
             return prv_report(issue, NIXIE_INVALID_SYMBOL, element_idx);
         }
@@ -205,6 +208,8 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
     prv_defer_cathode_exercise(screen_started_ms);
     cathode_exercise.dot_elements = 0U;
     cathode_exercise.frame_present = false;
+    transition_frame_present = false;
+    app_ui_effect_reset();
     for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
         uint8_t element_idx = layout->digits[idx];
 
@@ -234,7 +239,7 @@ static bool prv_read_clock(app_clock_datetime_t* datetime, bool* time_valid) {
 }
 
 static uint8_t prv_numeric_top_point(void) {
-    return layout->digit_count == 6U ? APP_DISPLAY_POINT_RIGHT_TOP : APP_DISPLAY_POINT_LEFT_TOP;
+    return layout->digit_count == APP_UI_TIME_HMS_DIGITS ? APP_DISPLAY_POINT_RIGHT_TOP : APP_DISPLAY_POINT_LEFT_TOP;
 }
 
 static bool prv_screen_available(screen_t candidate, bool date_valid, const app_bme280_readings_t* readings) {
@@ -276,6 +281,7 @@ static void prv_step_screen(int8_t direction) {
 }
 
 static void prv_finish_adjustment(uint32_t now) {
+    app_ui_effect_reset();
     setting = SETTING_NONE;
     adjustment_direction = 0;
     fn_short_pending = false;
@@ -413,6 +419,9 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     uint32_t now = bsp_time_ms();
     switch (event) {
         case APP_UI_EVENT_PRESS:
+            if (transition_frame_present) {
+                app_ui_effect_reset();
+            }
             if (cathode_exercise.requested || cathode_exercise.next_step != 0U) {
                 prv_defer_cathode_exercise(now);
                 last_poll_ms = now - APP_UI_POLL_MS;
@@ -490,9 +499,9 @@ static uint16_t prv_render_time(uint8_t* symbols, const app_clock_datetime_t* da
     uint16_t blink_elements = 0U;
     if (time_valid) {
         prv_put_pair(symbols, 0U, datetime->hour);
-        prv_put_pair(symbols, 2U, datetime->minute);
-        if (layout->digit_count == 6U) {
-            prv_put_pair(symbols, 4U, datetime->second);
+        prv_put_pair(symbols, APP_UI_DIGITS_PER_PAIR, datetime->minute);
+        if (layout->digit_count == APP_UI_TIME_HMS_DIGITS) {
+            prv_put_pair(symbols, APP_UI_TIME_HM_DIGITS, datetime->second);
         }
         for (uint8_t point_idx = 0U; point_idx < APP_DISPLAY_POINT_COUNT; ++point_idx) {
             uint8_t element_idx = layout->points[point_idx];
@@ -569,14 +578,15 @@ static void prv_present_view(const app_display_frame_t* frame) {
 
     if (result == NIXIE_OK || result == NIXIE_NOT_READY) {
         cathode_exercise.frame_present = false;
+        transition_frame_present = false;
     }
 }
 
 /**
  * \brief           Erase a maintenance frame when the regular view is unavailable
  */
-static void prv_clear_cathode_frame(void) {
-    if (cathode_exercise.frame_present) {
+static void prv_clear_temporary_frame(void) {
+    if (cathode_exercise.frame_present || transition_frame_present) {
         app_display_frame_t frame = {.element_count = board->element_count};
 
         memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
@@ -623,7 +633,12 @@ static bool prv_run_cathode_exercise(uint32_t now) {
     app_display_frame_t frame;
     nixie_status_t result;
     uint8_t step = cathode_exercise.next_step;
-    uint8_t step_count = APP_UI_CATHODE_DIGITS + (cathode_exercise.dot_elements != 0U);
+    uint8_t symbols = NIXIE_DIGIT_COUNT + (cathode_exercise.dot_elements != 0U);
+    uint8_t mode = step != 0U ? cathode_exercise.mode : app_ui_get_effect_settings().exercise;
+    uint8_t step_count = mode == APP_UI_EXERCISE_ALL ? symbols : symbols * layout->digit_count;
+    uint8_t first;
+    uint8_t end;
+    uint8_t digit;
 
     if (step == 0U &&
         !cathode_exercise.requested &&
@@ -649,11 +664,30 @@ static bool prv_run_cathode_exercise(uint32_t now) {
 
     frame = (app_display_frame_t){.element_count = board->element_count};
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
-    if (step == APP_UI_CATHODE_DIGITS) {
+    if (mode == APP_UI_EXERCISE_TIME) {
+        app_clock_datetime_t datetime;
+        bool time_valid;
+
+        if (prv_read_clock(&datetime, &time_valid)) {
+            frame.blink_elements = prv_render_time(frame.symbols, &datetime, time_valid);
+        }
+    }
+    digit = step % symbols;
+    first = mode == APP_UI_EXERCISE_ALL ? 0U : step / symbols;
+    end = mode == APP_UI_EXERCISE_ALL ? layout->digit_count : first + 1U;
+    if (digit == NIXIE_DIGIT_COUNT) {
         frame.dot_elements = cathode_exercise.dot_elements;
+        if (mode != APP_UI_EXERCISE_ALL) {
+            uint8_t element = layout->digits[first];
+
+            frame.dot_elements &= (uint16_t)(1U << element);
+            if (frame.dot_elements != 0U) {
+                frame.symbols[element] = NIXIE_SYMBOL_BLANK;
+            }
+        }
     } else {
-        for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
-            frame.symbols[layout->digits[idx]] = step;
+        for (uint8_t idx = first; idx < end; ++idx) {
+            frame.symbols[layout->digits[idx]] = digit;
         }
     }
     result = app_display_present(&frame);
@@ -668,17 +702,20 @@ static bool prv_run_cathode_exercise(uint32_t now) {
     cathode_exercise.requested = false;
     if (step == 0U) {
         cathode_exercise.last_start_ms = now;
+        cathode_exercise.mode = mode;
+        app_ui_effect_reset();
     }
     cathode_exercise.step_started_ms = now;
     cathode_exercise.next_step = step + 1U;
     cathode_exercise.frame_present = true;
+    transition_frame_present = false;
     return true;
 }
 
 static void prv_show_setting(void) {
     uint8_t value;
     if (!prv_read_setting_value(setting, &value)) {
-        prv_clear_cathode_frame();
+        prv_clear_temporary_frame();
         return;
     }
     app_display_frame_t frame = {.element_count = board->element_count};
@@ -693,7 +730,10 @@ static void prv_update_view(uint32_t now, bool can_render) {
     bool time_valid;
     if (!prv_read_clock(&datetime, &time_valid)) {
         if (can_render) {
-            prv_clear_cathode_frame();
+            if (transition_frame_present) {
+                app_ui_effect_reset();
+            }
+            prv_clear_temporary_frame();
         }
         return;
     }
@@ -717,10 +757,10 @@ static void prv_update_view(uint32_t now, bool can_render) {
     switch (shown) {
         case SCREEN_DATE:
             prv_put_pair(frame.symbols, 0U, datetime.day);
-            prv_put_pair(frame.symbols, 2U, datetime.month);
+            prv_put_pair(frame.symbols, APP_UI_DIGITS_PER_PAIR, datetime.month);
             prv_set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_BOTTOM);
-            if (layout->digit_count == 6U) {
-                prv_put_pair(frame.symbols, 4U, (uint8_t)(datetime.year % 100U));
+            if (layout->digit_count == APP_UI_TIME_HMS_DIGITS) {
+                prv_put_pair(frame.symbols, 2U * APP_UI_DIGITS_PER_PAIR, (uint8_t)(datetime.year % 100U));
                 prv_set_point(frame.symbols, APP_DISPLAY_POINT_RIGHT_BOTTOM);
             }
             break;
@@ -765,7 +805,10 @@ static void prv_update_view(uint32_t now, bool can_render) {
         frame.dot_elements = 0U;
         frame.blink_elements = prv_render_time(frame.symbols, &datetime, time_valid);
     }
-    prv_present_view(&frame);
+    if (app_ui_effect_present(&frame, (uint8_t)shown, shown == SCREEN_TIME, now, &transition_frame_present) ==
+        NIXIE_OK) {
+        cathode_exercise.frame_present = false;
+    }
 }
 
 void app_ui_process(bool can_render) {
@@ -778,8 +821,9 @@ void app_ui_process(bool can_render) {
     now = bsp_time_ms();
     if (!can_render) {
         prv_defer_cathode_exercise(now);
+        app_ui_effect_reset();
         /* While the scan is stopped, replace the active plan before HV returns. */
-        prv_clear_cathode_frame();
+        prv_clear_temporary_frame();
     }
     if (setting != SETTING_NONE) {
         prv_repeat_adjustment(now);

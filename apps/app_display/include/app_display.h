@@ -3,6 +3,7 @@
 
 #include "nixie.h"
 
+#define APP_DISPLAY_MAX_DIGITS          6U
 #define APP_DISPLAY_REFRESH_RATE_MIN_HZ 1U
 #define APP_DISPLAY_REFRESH_RATE_MAX_HZ 400U
 
@@ -15,8 +16,8 @@ typedef enum {
 } app_display_point_t;
 
 typedef struct {
-    uint8_t digit_count; /* Digit elements in physical left-to-right order; at most six. */
-    uint8_t digits[6];
+    uint8_t digit_count; /* Digit elements in physical left-to-right order. */
+    uint8_t digits[APP_DISPLAY_MAX_DIGITS];
     /* Board element indices, NIXIE_CHANNEL_UNASSIGNED for absent points.
      * Four-digit panels use LEFT_TOP/BOTTOM for the central colon. */
     uint8_t points[APP_DISPLAY_POINT_COUNT];
@@ -28,16 +29,20 @@ typedef struct {
     nixie_timing_t timing;
     uint16_t brightness_pm;
     uint16_t anode_brightness_pm[NIXIE_MAX_ANODES]; /* One PWM factor per ANODE_n. */
+    const uint8_t* digit_depth_order;               /* Optional permutation of digits 0..9 in stack order. */
     uint8_t led_count;                              /* Physical WS2812 population of the upper board. */
 } app_display_profile_t;
 
 typedef struct {
-    uint8_t symbols[NIXIE_MAX_ELEMENTS]; /* One symbol ID per logical board element. */
-    uint16_t dot_elements;               /* Add an internal dot to the selected elements. */
+    uint8_t symbols[NIXIE_MAX_ELEMENTS];       /* One symbol ID per logical board element. */
+    uint8_t blend_symbols[NIXIE_MAX_ELEMENTS]; /* Second symbol set when blend is nonzero. */
+    uint8_t attenuation[NIXIE_MAX_ANODES];     /* Per anode, 0 retains normal PWM, 255 blanks. */
+    uint16_t dot_elements;                     /* Add an internal dot to the selected elements. */
     /* Select logical elements gated by the board RTC phase. Gating applies to
      * the whole shared anode; the application must group its elements accordingly. */
     uint16_t blink_elements;
     uint8_t element_count;
+    uint8_t blend; /* Share of the pulse budget for blend_symbols, from 0 to 255. */
 } app_display_frame_t;
 
 typedef struct {
@@ -60,7 +65,7 @@ bool app_display_process(bool power_ready);
 const app_display_profile_t* app_display_profile(void);
 /* Foreground-only. Copy logical content; element_count must match the board.
  * Invalid/BUSY leaves the accepted frame intact. Identical content is a no-op.
- * Brightness and scan timing are owned by the display profile, not by the frame. */
+ * Frame attenuation scales the working brightness and profile trim. */
 nixie_status_t app_display_present(const app_display_frame_t* frame);
 /* Foreground-only. Update parameters in one validated publication, preserving
  * anode brightness and the current symbols. Brightness applies to all slots. */

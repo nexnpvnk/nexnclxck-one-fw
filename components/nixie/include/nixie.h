@@ -10,6 +10,7 @@
 #define NIXIE_MAX_ANODES         16U
 #define NIXIE_MAX_CATHODES       16U
 #define NIXIE_BRIGHTNESS_MAX     1000U
+#define NIXIE_DIGIT_COUNT        10U
 
 #define NIXIE_CHANNEL_UNASSIGNED UINT8_MAX
 /* Only a one-cathode indicator may have a permanently connected cathode. */
@@ -74,16 +75,26 @@ typedef struct {
 } nixie_caps_t;
 
 typedef struct {
+    /* Each supplied array has one entry per element. A null blend_symbols
+     * selects a single symbol set. Both arrays are borrowed during compilation. */
+    const uint8_t* symbols;
+    const uint8_t* blend_symbols;
     uint16_t brightness_pm;
     uint16_t dot_elements;                          /* Bit per logical element: add NIXIE_SYMBOL_DOT to its symbol. */
     uint16_t anode_brightness_pm[NIXIE_MAX_ANODES]; /* Indexed by carrier ANODE_n. */
-    uint8_t symbols[NIXIE_MAX_ELEMENTS];            /* Symbol ID per logical element. */
 } nixie_frame_t;
 
+enum {
+    NIXIE_PULSE_PRIMARY = 1U << 0U,
+    NIXIE_PULSE_BLEND = 1U << 1U,
+};
+
 typedef struct {
-    uint16_t cathodes; /* Carrier mask; 0 is valid for an exclusive fixed return. */
-    uint16_t on_us;    /* Common anode PWM; 0 is dark but still reserves the slot. */
+    uint16_t cathodes;       /* Carrier mask; 0 is valid for an exclusive fixed return. */
+    uint16_t blend_cathodes; /* Alternative mask for the same anode. */
+    uint16_t on_us;          /* Common PWM budget before splitting between pulses. */
     uint8_t anode;
+    uint8_t lit_pulses; /* NIXIE_PULSE_* bits distinguish a fixed return from a dark pulse. */
 } nixie_slot_t;
 
 typedef struct {
@@ -111,7 +122,8 @@ nixie_status_t nixie_compile(
     nixie_plan_t* plan,
     nixie_issue_t* issue
 );
-nixie_status_t nixie_validate_plan(const nixie_plan_t* plan, const nixie_caps_t* caps);
+/* On success, optionally return the mask of anodes in the validated plan. */
+nixie_status_t nixie_validate_plan(const nixie_plan_t* plan, const nixie_caps_t* caps, uint16_t* used_anodes);
 const char* nixie_status_name(nixie_status_t status);
 
 #endif /* NIXIE_H */

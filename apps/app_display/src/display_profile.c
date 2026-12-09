@@ -17,21 +17,21 @@ static const nixie_symbol_t in12_symbols[] = {
     {7U, 7U},
     {8U, 8U},
     {9U, 9U},
-    {NIXIE_SYMBOL_DOT, 10U},
+    {NIXIE_SYMBOL_DOT, NIXIE_DIGIT_COUNT},
 };
 
 const nixie_tube_t display_tube_in12a = {
     .name = "IN-12A",
-    .cathode_count = 10U,
+    .cathode_count = NIXIE_DIGIT_COUNT,
     .symbols = in12_symbols,
-    .symbol_count = 10U,
+    .symbol_count = NIXIE_DIGIT_COUNT,
 };
 
 const nixie_tube_t display_tube_in12b = {
     .name = "IN-12B",
-    .cathode_count = 11U,
+    .cathode_count = NIXIE_DIGIT_COUNT + 1U,
     .symbols = in12_symbols,
-    .symbol_count = 11U,
+    .symbol_count = sizeof(in12_symbols) / sizeof(in12_symbols[0]),
     .dot_before_digit = true,
 };
 
@@ -91,7 +91,12 @@ static const app_display_layout_t upper_board_layout = {
         },
 };
 
+/* IN-12 stack order from AlexGyver NixieClock v2.5, independent of channel wiring. */
+static const uint8_t in12_digit_depth_order[] = {1U, 6U, 2U, 7U, 5U, 0U, 4U, 9U, 8U, 3U};
+_Static_assert(sizeof(in12_digit_depth_order) == NIXIE_DIGIT_COUNT, "Depth order must include every decimal digit");
+
 const app_display_profile_t display_default_profile = {
+    .digit_depth_order = in12_digit_depth_order,
     .led_count = 12U,
     .board =
         {
@@ -106,19 +111,19 @@ const app_display_profile_t display_default_profile = {
             .refresh_rate_hz = 120U,
             .blanking_time_us = 600U,
         },
-    .brightness_pm = 1000U, /* Global 0..1000, multiplied by the anode factor. */
+    .brightness_pm = NIXIE_BRIGHTNESS_MAX, /* Global brightness is scaled by the anode factor. */
     /* Per scanned ANODE_n, 0..1000; A2 controls all four separator points.
      * All elements sharing an anode have the same PWM brightness.
      * Entries for unused/unavailable anodes have no effect. */
     .anode_brightness_pm =
         {
-            [0] = 1000U,
-            [1] = 1000U,
-            [2] = 1000U,
-            [3] = 1000U,
-            [4] = 1000U,
-            [5] = 1000U,
-            [6] = 1000U,
-            [7] = 1000U,
+            [0] = NIXIE_BRIGHTNESS_MAX,
+            [1] = NIXIE_BRIGHTNESS_MAX,
+            [2] = NIXIE_BRIGHTNESS_MAX,
+            [3] = NIXIE_BRIGHTNESS_MAX,
+            [4] = NIXIE_BRIGHTNESS_MAX,
+            [5] = NIXIE_BRIGHTNESS_MAX,
+            [6] = NIXIE_BRIGHTNESS_MAX,
+            [7] = NIXIE_BRIGHTNESS_MAX,
         },
 };

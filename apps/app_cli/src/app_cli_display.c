@@ -49,6 +49,25 @@ static const WshShellOption_t exercise_opts[] = {
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
+enum { EFFECT_DEFAULT, EFFECT_HELP, EFFECT_MAIN, EFFECT_SECONDS, EFFECT_POINTS, EFFECT_EXERCISE, EFFECT_END };
+
+static const WshShellOptionEnum_t effect_choices = {app_ui_effect_names, APP_UI_EFFECT_COUNT};
+static const WshShellOptionEnum_t points_choices = {app_ui_points_names, APP_UI_POINTS_COUNT};
+static const WshShellOptionEnum_t exercise_choices = {app_ui_exercise_names, APP_UI_EXERCISE_COUNT};
+
+static const WshShellOption_t effect_opts[] = {
+    {EFFECT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show settings")},
+    {EFFECT_HELP, WSH_SHELL_OPT_HELP()},
+    {EFFECT_MAIN, WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-m", "--mode", &effect_choices, "Main transition")},
+    {EFFECT_SECONDS,
+     WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-s", "--seconds", &effect_choices, "Seconds transition")},
+    {EFFECT_POINTS,
+     WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-p", "--points", &points_choices, "Separator effect")},
+    {EFFECT_EXERCISE,
+     WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-x", "--exercise", &exercise_choices, "Cathode exercise")},
+    {EFFECT_END, WSH_SHELL_OPT_END()},
+};
+
 static WSH_SHELL_RET_STATE_t prv_print_status(void) {
     app_display_status_t status;
     if (!app_display_get_status(&status)) {
@@ -221,7 +240,52 @@ static const WshShellCmd_t exercise_cmd = {
     .Handler = prv_exercise_handler,
 };
 
-static const WshShellCmd_t* const subcommands[] = {&set_cmd, &exercise_cmd};
+/** \brief Read or update the display effect settings. */
+static WSH_SHELL_RET_STATE_t prv_effect_handler(
+    const WshShellCmd_t* cmd,
+    WshShell_Size_t argc,
+    const WshShell_Char_t* argv[],
+    void* ctx
+) {
+    app_ui_effect_settings_t settings = app_ui_get_effect_settings();
+    const char* values[EFFECT_END];
+    app_cli_args_result_t result = app_cli_collect_args(cmd, argc, argv, ctx, values, WSH_SHELL_ARR_LEN(values));
+
+    if (result != APP_CLI_ARGS_READY) {
+        return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
+    }
+    if (values[EFFECT_MAIN] != NULL ||
+        values[EFFECT_SECONDS] != NULL ||
+        values[EFFECT_POINTS] != NULL ||
+        values[EFFECT_EXERCISE] != NULL) {
+        settings.effect = app_cli_enum_index(&effect_choices, values[EFFECT_MAIN], settings.effect);
+        settings.seconds = app_cli_enum_index(&effect_choices, values[EFFECT_SECONDS], settings.seconds);
+        settings.points = app_cli_enum_index(&points_choices, values[EFFECT_POINTS], settings.points);
+        settings.exercise = app_cli_enum_index(&exercise_choices, values[EFFECT_EXERCISE], settings.exercise);
+        if (!app_ui_set_effect_settings(&settings)) {
+            return WSH_SHELL_RET_STATE_ERR_PARAM;
+        }
+    }
+    WSH_SHELL_PRINT_SYS(
+        "Mode: %s | Seconds: %s | Points: %s | Exercise: %s\n",
+        app_ui_effect_names[settings.effect],
+        app_ui_effect_names[settings.seconds],
+        app_ui_points_names[settings.points],
+        app_ui_exercise_names[settings.exercise]
+    );
+    return WSH_SHELL_RET_STATE_SUCCESS;
+}
+
+static const WshShellCmd_t effect_cmd = {
+    .Groups = WSH_SHELL_CMD_GROUP_USER,
+    .Name = "effect",
+    .Descr = "Display effects",
+    .Options = effect_opts,
+    .OptNum = WSH_SHELL_ARR_LEN(effect_opts),
+    .Handler = prv_effect_handler,
+};
+
+static const WshShellCmd_t* const subcommands[] = {&set_cmd, &exercise_cmd, &effect_cmd};
 
 const WshShellCmd_t app_cli_display_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,

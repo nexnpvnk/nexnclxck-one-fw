@@ -1,5 +1,6 @@
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "app_cli.h"
 
@@ -197,6 +198,25 @@ app_cli_args_result_t app_cli_collect_args(
         return APP_CLI_ARGS_HELP;
     }
     return APP_CLI_ARGS_READY;
+}
+
+/**
+ * \brief           Resolve a shell enum option using its existing list of values
+ * \param[in]       choices: Shell option descriptor containing the allowed values.
+ * \param[in]       text: Option value or NULL for an omitted option.
+ * \param[in]       current: Value to retain when the option is omitted.
+ * \return          Choice index, or UINT8_MAX for an invalid value.
+ */
+uint8_t app_cli_enum_index(const WshShellOptionEnum_t* choices, const char* text, uint8_t current) {
+    if (text == NULL) {
+        return current;
+    }
+    for (size_t idx = 0U; idx < choices->Count; ++idx) {
+        if (strcmp(choices->Values[idx], text) == 0) {
+            return idx < UINT8_MAX ? (uint8_t)idx : UINT8_MAX;
+        }
+    }
+    return UINT8_MAX;
 }
 
 /**

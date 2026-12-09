@@ -23,10 +23,9 @@ static nixie_status_t prv_publish_configuration(
     const app_display_frame_t* content
 ) {
     const app_display_profile_t* profile = &display_default_profile;
-    if (content == NULL ||
-        profile->board.element_count == 0U ||
+    /* Callers supply a frame for the immutable profile. Reject invalid geometry before indexing it. */
+    if (profile->board.element_count == 0U ||
         profile->board.element_count > NIXIE_MAX_ELEMENTS ||
-        content->element_count != profile->board.element_count ||
         ((uint32_t)content->blink_elements >> profile->board.element_count) != 0U) {
         last_issue = (nixie_issue_t){NIXIE_INVALID_ARGUMENT, UINT8_MAX};
         return last_issue.status;
@@ -37,10 +36,16 @@ static nixie_status_t prv_publish_configuration(
         return last_issue.status;
     }
     nixie_frame_t frame;
+    frame.symbols = content->symbols;
+    frame.blend_symbols = content->blend != 0U ? content->blend_symbols : NULL;
     frame.brightness_pm = candidate->brightness_pm;
     frame.dot_elements = content->dot_elements;
-    memcpy(frame.anode_brightness_pm, profile->anode_brightness_pm, sizeof(frame.anode_brightness_pm));
-    memcpy(frame.symbols, content->symbols, content->element_count);
+    for (uint8_t idx = 0U; idx < NIXIE_MAX_ANODES; ++idx) {
+        frame.anode_brightness_pm[idx] =
+            (uint16_t)(((uint32_t)profile->anode_brightness_pm[idx] * (UINT8_MAX - content->attenuation[idx]) +
+                        UINT8_MAX / 2U) /
+                       UINT8_MAX);
+    }
     nixie_status_t result =
         nixie_compile(&profile->board, &candidate->timing, &frame, bsp_nixie_caps(), &scratch_plan, &last_issue);
     if (result == NIXIE_OK) {
@@ -50,7 +55,7 @@ static nixie_status_t prv_publish_configuration(
                 rtc_anodes |= (uint16_t)(1U << profile->board.elements[element_idx].anode_channel);
             }
         }
-        result = bsp_nixie_present(&scratch_plan, rtc_anodes);
+        result = bsp_nixie_present(&scratch_plan, content->blend, rtc_anodes);
         last_issue.status = result;
     }
     if (result == NIXIE_OK) {
@@ -93,7 +98,10 @@ nixie_status_t app_display_present(const app_display_frame_t* frame) {
     /* Cache only accepted content. BUSY leaves it unchanged so the UI can retry. */
     if (frame->dot_elements == current_frame.dot_elements &&
         frame->blink_elements == current_frame.blink_elements &&
-        memcmp(frame->symbols, current_frame.symbols, frame->element_count) == 0) {
+        frame->blend == current_frame.blend &&
+        (frame->blend == 0U || memcmp(frame->blend_symbols, current_frame.blend_symbols, frame->element_count) == 0) &&
+        memcmp(frame->symbols, current_frame.symbols, frame->element_count) == 0 &&
+        memcmp(frame->attenuation, current_frame.attenuation, sizeof(frame->attenuation)) == 0) {
         return NIXIE_OK;
     }
     return prv_publish_configuration(&parameters, frame);
