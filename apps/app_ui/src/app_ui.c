@@ -672,16 +672,30 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
         next = prv_step_choice(*value, range.minimum, range.maximum, direction);
     } else {
         uint32_t place = decimal_places[range.digits - digit_pos - 1U];
-        uint32_t digit = ((uint32_t)*value / place) % 10U;
-        uint32_t base = *value - digit * place;
-        uint32_t maximum = (range.maximum - base) / place;
-        uint32_t minimum = range.minimum > base ? (range.minimum - base + place - 1U) / place : 0U;
 
-        if (maximum >= NIXIE_DIGIT_COUNT) {
-            maximum = NIXIE_DIGIT_COUNT - 1U;
+        if (menu.group > MENU_DATE) {
+            int32_t step = (int32_t)place;
+            int32_t candidate = (int32_t)*value + (direction > 0 ? step : -step);
+
+            if (candidate < range.minimum) {
+                candidate = range.minimum;
+            } else if (candidate > range.maximum) {
+                candidate = range.maximum;
+            }
+            next = (uint16_t)candidate;
+        } else {
+            uint32_t digit = ((uint32_t)*value / place) % 10U;
+            uint32_t base = *value - digit * place;
+            uint32_t maximum = (range.maximum - base) / place;
+            uint32_t minimum = range.minimum > base ? (range.minimum - base + place - 1U) / place : 0U;
+
+            if (maximum >= NIXIE_DIGIT_COUNT) {
+                maximum = NIXIE_DIGIT_COUNT - 1U;
+            }
+            next =
+                (uint16_t)(base +
+                           place * prv_step_choice((uint16_t)digit, (uint16_t)minimum, (uint16_t)maximum, direction));
         }
-        next = (uint16_t)(base +
-                          place * prv_step_choice((uint16_t)digit, (uint16_t)minimum, (uint16_t)maximum, direction));
     }
     if (next != *value) {
         *value = next;
@@ -906,42 +920,41 @@ static bool prv_put_unsigned(uint8_t* symbols, uint32_t value, uint8_t end) {
     return true;
 }
 
-/* Fractional input is in tenths. Select an internal dot on the correct side
- * of its digit, then fall back to the last external lower point. */
+/* Fractional values use one fewer position so their decimal boundary lines
+ * up with the last external separator. Prefer an internal dot if present. */
 static bool prv_render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, bool fractional, bool negative) {
-    uint8_t count = layout->digit_count;
-    uint8_t position = count - 2U;
-    uint8_t element_idx = layout->digits[position + 1U];
-    const nixie_tube_t* tube = board->elements[element_idx].tube;
-    bool internal = tube->dot_before_digit && (prv_available_symbols(tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U;
-    if (!internal) {
-        element_idx = layout->digits[position];
-        tube = board->elements[element_idx].tube;
-        internal = !tube->dot_before_digit && (prv_available_symbols(tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U;
-    }
-    uint8_t bottom = prv_numeric_top_point() + 1U;
-    if (fractional && !internal) {
-        position = count - 3U;
-        uint32_t limit = 1U;
-        for (uint8_t idx = 0U; idx <= position; ++idx) {
-            limit *= 10U;
+    uint8_t end = layout->digit_count - (fractional ? 1U : 0U);
+
+    if (fractional) {
+        const nixie_tube_t* tube;
+        uint8_t integer_end = end - 1U;
+        uint8_t fraction_element = layout->digits[integer_end];
+        uint8_t dot_element = fraction_element;
+        uint8_t bottom = prv_numeric_top_point() + 1U;
+        bool internal;
+
+        tube = board->elements[dot_element].tube;
+        internal = tube->dot_before_digit && (prv_available_symbols(tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U;
+        if (!internal) {
+            dot_element = layout->digits[integer_end - 1U];
+            tube = board->elements[dot_element].tube;
+            internal = !tube->dot_before_digit && (prv_available_symbols(tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U;
         }
-        if (layout->points[bottom] == NIXIE_CHANNEL_UNASSIGNED || value / 10U >= limit) {
+        if ((internal || layout->points[bottom] != NIXIE_CHANNEL_UNASSIGNED) &&
+            prv_put_unsigned(symbols, value / 10U, integer_end)) {
+            symbols[fraction_element] = (uint8_t)(value % 10U);
+            if (internal) {
+                *dots |= (uint16_t)(1U << dot_element);
+            } else {
+                prv_set_point(symbols, bottom);
+            }
+        } else {
+            /* An integer fallback overwrites any digits written before overflow. */
             value = (value + 5U) / 10U;
             fractional = false;
         }
     }
-    if (fractional) {
-        if (!prv_put_unsigned(symbols, value / 10U, position + 1U)) {
-            return false;
-        }
-        symbols[layout->digits[position + 1U]] = (uint8_t)(value % 10U);
-        if (internal) {
-            *dots |= (uint16_t)(1U << element_idx);
-        } else {
-            prv_set_point(symbols, bottom);
-        }
-    } else if (!prv_put_unsigned(symbols, value, count)) {
+    if (!fractional && !prv_put_unsigned(symbols, value, end)) {
         return false;
     }
     if (negative && value != 0U) {

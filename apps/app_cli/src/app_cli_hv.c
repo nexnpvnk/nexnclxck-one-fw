@@ -30,7 +30,7 @@ static const WshShellOption_t control_opts[] = {
 static const WshShellOption_t set_opts[] = {
     {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set HV voltage or PWM frequency")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_VOLTAGE, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-v", "--voltage", "100..250 V")},
+    {OPT_VOLTAGE, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-v", "--voltage", "170..220 V")},
     {OPT_FREQUENCY,
      WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-f", "--frequency", "PWM frequency in Hz (20000..50000)")},
     {OPT_END, WSH_SHELL_OPT_END()},

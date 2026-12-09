@@ -16,7 +16,7 @@ Drivers access registers through CMSIS. Flash: 64 KiB. RAM: 8 KiB.
 | DC/DC | 180 V, 24 kHz PWM, 1 kHz ADC/PI |
 | Console | USART1, 1500000 baud, 8N1 |
 | Lighting | 12 WS2812 LEDs, static warm orange (0xFF5008), brightness 64/255 (about 25%), speed 128/255 |
-| BME280 | Forced mode, 100 ms measurement interval |
+| BME280 | Forced mode, 250 ms measurement interval |
 
 The display shows the RTC counters once RTC and HV are ready. Device settings
 live in RAM and the RTC calendar lives in the backup domain.
@@ -41,13 +41,11 @@ discards the draft. Application settings stay in RAM, and time and date are
 written to the RTC.
 [Button settings and menu codes](apps/app_display/README.md#меню-настроек)
 
-The configured tube's internal decimal point takes priority for fractional
-values (IN-12B); tubes without one (IN-12A) use the lower external point.
-The IN-12B point is to the left of its digit, so `23.4` lights it on the tube
-showing `4`.
-The upper point of the last separator marks a negative temperature. On four
-tubes without an internal point, values that do not fit with a decimal are
-rounded to integers, including `100.0` % → `100` %.
+Temperature and humidity leave the rightmost tube blank. The fraction starts
+immediately after the last external separator. An internal decimal point
+(IN-12B) takes priority when present. The upper external point marks a
+negative temperature. On four tubes, `100.0` % rounds to `100` % with the
+same right margin.
 
 The current upper board uses digit anodes A6, A5, A4, A3, A1, A0 from left to
 right and a shared A2 for the four points:
@@ -161,7 +159,7 @@ clock set -d 2026-11-14 -t 12:34:56
 | Set date and time | `clock set -d 2026-11-14 -t 12:34:56` |
 | Latest BME280 result / monitor | `bme280` / `bme280 -w` |
 | HV status / monitor | `hv` / `hv -w` |
-| HV target, 100..250 V | `hv set -v 180` |
+| HV target, 170..220 V | `hv set -v 180` |
 | HV PWM, 20000..50000 Hz | `hv set -f 24000` |
 | Request HV operation / disable HV | `hv on` / `hv off` |
 | Buzzer status | `buzzer` |
