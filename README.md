@@ -207,8 +207,7 @@ when a color is outside its palette, preserving it until LEFT / RIGHT selects
 an entry. The palette is listed in the [UI documentation](apps/app_display/README.md).
 
 `clock` shows RTC and oscillator readiness and prints the current date and
-time if the read succeeds. Log timestamps use RTC time when it can be read
-and uptime otherwise.
+time if the read succeeds.
 
 One monitor can run at a time. It prints an initial snapshot or a status message
 and updates once per second without replaying missed intervals. Ctrl+C stops

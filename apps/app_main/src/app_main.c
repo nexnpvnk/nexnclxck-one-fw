@@ -1,8 +1,9 @@
 #include "app_main.h"
 
+#include <stddef.h>
+
 #include "app_bme280.h"
 #include "app_cli.h"
-#include "app_clock.h"
 #include "app_display.h"
 #include "app_hv.h"
 #include "app_input.h"
@@ -58,60 +59,32 @@ static bool prv_logger_init(void) {
 void app_main(void) {
     static WshShell_t shell;
 
-    /* Bring up diagnostics before optional peripherals. */
+    /* Bring up the console before optional peripherals. */
     if (!bsp_uart_init()) {
         while (1) {}
     }
 
-    if (!prv_logger_init()) {
-        printf("Warning: microlog initialization failed\n");
-    }
+    // Temporally unused logs
+    (void)prv_logger_init;
 
     if (!shell_init(&shell)) {
         while (1) {}
     }
 
-    if (!app_input_init()) {
-        ulog_t(ULOG_SYSLOG_ERR, TAG, "Button initialization failed");
-    }
-
-    /* Sound is optional; a failed buzzer must not prevent the clock from running. */
+    (void)app_input_init();
     (void)bsp_buzzer_init();
+    (void)app_light_init(app_display_profile()->led_count);
+    (void)app_hv_init();
 
-    if (!app_light_init(app_display_profile()->led_count)) {
-        ulog_t(ULOG_SYSLOG_ERR, TAG, "Lighting initialization failed");
-    }
-
-    if (!app_hv_init()) {
-        ulog_t(ULOG_SYSLOG_ERR, TAG, "HV initialization failed; continuing");
-    }
-
-    if (!app_display_init()) {
-        nixie_issue_t issue = app_display_last_issue();
-        printf(
-            "Display disabled: %s, element=%u; edit app_display/src/display_profile.c\n",
-            nixie_status_name(issue.status),
-            (unsigned)issue.element
-        );
-    } else {
-        nixie_issue_t issue;
-        if (app_ui_init(&issue) != NIXIE_OK) {
-            printf(
-                "UI disabled: %s, element=%u; edit app_display/src/display_profile.c\n",
-                nixie_status_name(issue.status),
-                (unsigned)issue.element
-            );
-        }
+    if (app_display_init()) {
+        (void)app_ui_init(NULL);
     }
 
     if (!app_cli_init(&shell)) {
         while (1) {}
     }
 
-    if (!bsp_i2c_init()) {
-        ulog_t(ULOG_SYSLOG_CRIT, TAG, "Warning: I2C1 initialization failed; continuing");
-    }
-
+    (void)bsp_i2c_init();
     (void)app_sound_beep(2800U, 10U, 100U);
 
     bool display_power_ready = false;
