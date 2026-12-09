@@ -15,6 +15,7 @@
 #define APP_UI_TIME_MS             40000U
 #define APP_UI_INFO_MS             5000U
 #define APP_UI_MANUAL_MS           10000U
+#define APP_UI_SECONDS_PER_MINUTE  60U
 
 #define APP_UI_CATHODE_INTERVAL_MS 300000U
 #define APP_UI_CATHODE_POLL_MS     10U
@@ -152,6 +153,8 @@ static const app_display_layout_t* layout;
 static screen_t screen;
 static uint32_t screen_started_ms;
 static uint32_t last_poll_ms;
+static uint16_t digit_dot_elements;
+static uint8_t digit_dot_count;
 static bool initialized;
 static bool view_started;
 static bool manual;
@@ -179,7 +182,6 @@ static struct {
 static struct {
     uint32_t last_start_ms;
     uint32_t step_started_ms;
-    uint16_t dot_elements;
     uint8_t next_step; /* Zero while idle. */
     uint8_t mode;
     bool requested;
@@ -279,15 +281,17 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
     screen_started_ms = bsp_time_ms();
     last_poll_ms = screen_started_ms - APP_UI_POLL_MS;
     prv_defer_cathode_exercise(screen_started_ms);
-    cathode_exercise.dot_elements = 0U;
     cathode_exercise.frame_present = false;
     transition_frame_present = false;
     app_ui_effect_reset();
+    digit_dot_elements = 0U;
+    digit_dot_count = 0U;
     for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
         uint8_t element_idx = layout->digits[idx];
 
         if ((prv_available_symbols(board->elements[element_idx].tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U) {
-            cathode_exercise.dot_elements |= (uint16_t)(1U << element_idx);
+            digit_dot_elements |= (uint16_t)(1U << element_idx);
+            ++digit_dot_count;
         }
     }
     initialized = true;
@@ -909,6 +913,30 @@ static uint16_t prv_render_time(uint8_t* symbols, const app_clock_datetime_t* da
     return blink_elements;
 }
 
+/**
+ * \brief           Fill the minute indicator from left to right
+ * \param[in]       second: Current RTC second in `0..59`.
+ * \return          Mask of the internal dots to light on the clock screen.
+ */
+static uint16_t prv_minute_progress_dots(uint8_t second) {
+    uint16_t dots = 0U;
+    uint8_t remaining;
+
+    if (digit_dot_count == 0U) {
+        return 0U;
+    }
+    remaining = (uint8_t)(1U + ((uint32_t)second * digit_dot_count) / APP_UI_SECONDS_PER_MINUTE);
+    for (uint8_t idx = 0U; idx < layout->digit_count && remaining != 0U; ++idx) {
+        uint16_t mask = (uint16_t)(1U << layout->digits[idx]);
+
+        if ((digit_dot_elements & mask) != 0U) {
+            dots |= mask;
+            --remaining;
+        }
+    }
+    return dots;
+}
+
 static bool prv_put_unsigned(uint8_t* symbols, uint32_t value, uint8_t end) {
     do {
         if (end == 0U) {
@@ -934,11 +962,11 @@ static bool prv_render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, 
         bool internal;
 
         tube = board->elements[dot_element].tube;
-        internal = tube->dot_before_digit && (prv_available_symbols(tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U;
+        internal = tube->dot_before_digit && (digit_dot_elements & (1U << dot_element)) != 0U;
         if (!internal) {
             dot_element = layout->digits[integer_end - 1U];
             tube = board->elements[dot_element].tube;
-            internal = !tube->dot_before_digit && (prv_available_symbols(tube) & (1U << NIXIE_SYMBOL_DOT)) != 0U;
+            internal = !tube->dot_before_digit && (digit_dot_elements & (1U << dot_element)) != 0U;
         }
         if ((internal || layout->points[bottom] != NIXIE_CHANNEL_UNASSIGNED) &&
             prv_put_unsigned(symbols, value / 10U, integer_end)) {
@@ -1028,7 +1056,7 @@ static bool prv_run_cathode_exercise(uint32_t now) {
     app_display_frame_t frame;
     nixie_status_t result;
     uint8_t step = cathode_exercise.next_step;
-    uint8_t symbols = NIXIE_DIGIT_COUNT + (cathode_exercise.dot_elements != 0U);
+    uint8_t symbols = NIXIE_DIGIT_COUNT + (digit_dot_elements != 0U);
     uint8_t mode = step != 0U ? cathode_exercise.mode : app_ui_get_effect_settings().exercise;
     uint8_t step_count = mode == APP_UI_EXERCISE_ALL ? symbols : symbols * layout->digit_count;
     uint8_t first;
@@ -1071,7 +1099,7 @@ static bool prv_run_cathode_exercise(uint32_t now) {
     first = mode == APP_UI_EXERCISE_ALL ? 0U : step / symbols;
     end = mode == APP_UI_EXERCISE_ALL ? layout->digit_count : first + 1U;
     if (digit == NIXIE_DIGIT_COUNT) {
-        frame.dot_elements = cathode_exercise.dot_elements;
+        frame.dot_elements = digit_dot_elements;
         if (mode != APP_UI_EXERCISE_ALL) {
             uint8_t element = layout->digits[first];
 
@@ -1250,6 +1278,9 @@ static void prv_update_view(uint32_t now, bool can_render) {
             break;
         default:
             frame.blink_elements = prv_render_time(frame.symbols, &datetime, time_valid);
+            if (time_valid) {
+                frame.dot_elements = prv_minute_progress_dots(datetime.second);
+            }
             break;
     }
     if (!formatted) {
