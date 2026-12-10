@@ -39,6 +39,9 @@ bool app_light_set_brightness(uint8_t brightness);
 /* Foreground-only. Copy a temporary lighting draft, or pass NULL to render the
  * committed settings with the indicated focus LEDs. NULL and a zero mask clear both. */
 void app_light_set_preview(const app_light_status_t* draft, uint16_t focus_leds);
+/* End temporary lighting. When applied, keep the visible phase if the
+ * previewed effect and speed match the committed settings. */
+void app_light_end_preview(bool applied);
 
 /* Foreground-only. Read requested parameters, independent of DMA completion.
  * Returns false for NULL or before successful initialization. */

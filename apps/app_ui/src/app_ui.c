@@ -736,13 +736,14 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
 /**
  * \brief           Leave the editor and restore the active lighting
  * \param[in]       now: Monotonic time in milliseconds
+ * \param[in]       applied: Whether the draft was confirmed
  */
-static void prv_menu_leave_editor(uint32_t now) {
+static void prv_menu_leave_editor(uint32_t now, bool applied) {
     menu.level = menu_items[menu.group].count != 0U ? MENU_ITEMS : MENU_GROUPS;
     menu.saving = false;
     menu.direction = 0;
     menu.focus_ms = now;
-    app_light_set_preview(NULL, 0U);
+    app_light_end_preview(applied);
 }
 
 /**
@@ -755,7 +756,7 @@ static void prv_menu_commit(uint32_t now) {
     menu.direction = 0;
     menu.saving = result == NIXIE_BUSY;
     if (result == NIXIE_OK) {
-        prv_menu_leave_editor(now);
+        prv_menu_leave_editor(now, menu.changed);
     } else if (result != NIXIE_BUSY) {
         menu.error = true;
         menu.error_ms = now;
@@ -811,7 +812,7 @@ static void prv_menu_back(uint32_t now) {
         menu.level = MENU_SELECT_DIGIT;
         menu.focus_ms = now;
     } else if (menu.level >= MENU_SELECT_DIGIT) {
-        prv_menu_leave_editor(now);
+        prv_menu_leave_editor(now, false);
     } else if (menu.level == MENU_ITEMS) {
         menu.level = MENU_GROUPS;
         menu.focus_ms = now;

@@ -23,6 +23,7 @@ static uint16_t focus_mask;
 static bool preview_active;
 
 static uint64_t effect_elapsed_ms;
+static uint64_t preview_elapsed_ms;
 static uint32_t effect_updated_ms;
 static uint32_t last_render_ms;
 
@@ -36,12 +37,40 @@ static bool have_sent;
 static uint32_t observed_ws2812_errors;
 
 /**
- * \brief           Advance effect time using a wrap-safe difference of BSP timestamps
+ * \brief           Advance the effect and active preview using the same clock
  * \param[in]       now: Current BSP timestamp in milliseconds
  */
 static void prv_update_effect_time(uint32_t now) {
-    effect_elapsed_ms += (uint32_t)(now - effect_updated_ms);
+    uint32_t elapsed_ms = now - effect_updated_ms;
+
+    effect_elapsed_ms += elapsed_ms;
+    if (preview_active) {
+        preview_elapsed_ms += elapsed_ms;
+    }
     effect_updated_ms = now;
+}
+
+/**
+ * \brief           Preserve completed steps and fractional phase at a new speed
+ * \param[in]       elapsed_ms: Effect time at the previous speed
+ * \param[in]       effect: Effect shared by both speeds
+ * \param[in]       old_speed: Previous speed
+ * \param[in]       new_speed: Requested speed
+ * \return          Effect time at the requested speed
+ */
+static uint64_t prv_rescale_effect_time(
+    uint64_t elapsed_ms,
+    ledfx_effect_t effect,
+    uint8_t old_speed,
+    uint8_t new_speed
+) {
+    uint32_t old_period_ms;
+
+    if (old_speed == new_speed) {
+        return elapsed_ms;
+    }
+    old_period_ms = ledfx_effect_period_ms(effect, old_speed);
+    return old_period_ms != 0U ? elapsed_ms * ledfx_effect_period_ms(effect, new_speed) / old_period_ms : elapsed_ms;
 }
 
 bool app_light_init(uint8_t count) {
@@ -79,8 +108,8 @@ bool app_light_reset(void) {
 
     brightness = 64U; /* About 25%. */
 
+    prv_update_effect_time(bsp_time_ms());
     effect_elapsed_ms = 0U;
-    effect_updated_ms = bsp_time_ms();
     last_render_ms = effect_updated_ms;
 
     dirty = true;
@@ -94,9 +123,9 @@ bool app_light_set_effect(ledfx_effect_t effect) {
     }
 
     if (config.effect != effect) {
+        prv_update_effect_time(bsp_time_ms());
         config.effect = effect;
         effect_elapsed_ms = 0U;
-        effect_updated_ms = bsp_time_ms();
         dirty = true;
     }
 
@@ -126,16 +155,8 @@ bool app_light_set_speed(uint8_t speed) {
     }
 
     if (config.speed != speed) {
-        uint32_t now = bsp_time_ms();
-        uint32_t old_period_ms = ledfx_effect_period_ms(config.effect, config.speed);
-        uint32_t new_period_ms = ledfx_effect_period_ms(config.effect, speed);
-
-        prv_update_effect_time(now);
-        if (old_period_ms > 0U) {
-            /* Retain completed steps and fractional progress at the new speed. */
-            effect_elapsed_ms = (effect_elapsed_ms * new_period_ms) / old_period_ms;
-        }
-
+        prv_update_effect_time(bsp_time_ms());
+        effect_elapsed_ms = prv_rescale_effect_time(effect_elapsed_ms, config.effect, config.speed, speed);
         config.speed = speed;
         dirty = true;
     }
@@ -167,6 +188,17 @@ void app_light_set_preview(const app_light_status_t* draft, uint16_t focus_leds)
     }
     focus_leds = draft == NULL ? focus_leds & (uint16_t)((1UL << led_count) - 1UL) : 0U;
     if (draft != NULL) {
+        ledfx_effect_t old_effect = preview_active ? preview.effect : config.effect;
+        uint8_t old_speed = preview_active ? preview.speed : config.speed;
+
+        prv_update_effect_time(bsp_time_ms());
+        if (draft->effect != old_effect) {
+            preview_elapsed_ms = 0U;
+        } else {
+            uint64_t elapsed_ms = preview_active ? preview_elapsed_ms : effect_elapsed_ms;
+
+            preview_elapsed_ms = prv_rescale_effect_time(elapsed_ms, old_effect, old_speed, draft->speed);
+        }
         preview = *draft;
     } else if (!preview_active && focus_mask == focus_leds) {
         return;
@@ -174,6 +206,18 @@ void app_light_set_preview(const app_light_status_t* draft, uint16_t focus_leds)
     preview_active = draft != NULL;
     focus_mask = focus_leds;
     dirty = true;
+}
+
+/**
+ * \brief           Clear temporary lighting and keep the phase of a committed preview
+ * \param[in]       applied: Whether the editor applied the displayed settings
+ */
+void app_light_end_preview(bool applied) {
+    if (applied && preview_active && preview.effect == config.effect && preview.speed == config.speed) {
+        prv_update_effect_time(bsp_time_ms());
+        effect_elapsed_ms = preview_elapsed_ms;
+    }
+    app_light_set_preview(NULL, 0U);
 }
 
 bool app_light_get_status(app_light_status_t* status) {
@@ -227,6 +271,7 @@ void app_light_process(void) {
     if (dirty || (animated && (uint32_t)(now - last_render_ms) >= APP_LIGHT_FRAME_MS)) {
         ledfx_config_t rendered = config;
         ledfx_rgb_t pixels[BSP_WS2812_MAX_LEDS];
+        uint64_t elapsed_ms = preview_active ? preview_elapsed_ms : effect_elapsed_ms;
         uint8_t level = brightness;
 
         if (preview_active) {
@@ -236,7 +281,7 @@ void app_light_process(void) {
             rendered.speed = preview.speed;
             level = preview.brightness;
         }
-        if (!ledfx_render(&rendered, pixels, led_count, effect_elapsed_ms)) {
+        if (!ledfx_render(&rendered, pixels, led_count, elapsed_ms)) {
             return;
         }
 
