@@ -19,15 +19,24 @@ Drivers access registers through CMSIS. Flash: 64 KiB. RAM: 8 KiB.
 | Lighting | 12 WS2812 LEDs, static warm orange (0xFF5008), brightness 64/255 (about 25%), speed 128/255 |
 | BME280 | Forced mode, 250 ms measurement interval |
 
-The display shows the RTC counters once RTC and HV are ready. Device settings
-live in RAM and the RTC calendar lives in the backup domain.
+The RTC calendar lives in the backup domain. Flash holds tube brightness and
+effects, exercise mode, lighting, sound, RTC trim, screen durations and night
+settings. HV and scan timing retain their startup defaults on reboot.
+
+**Factory reset.** Hold FN while connecting power and keep it pressed for
+10 seconds. Release early to cancel. A long beep confirms the reset.
+The RTC date and time are preserved. A software reset does not trigger this gesture.
 
 Presentation supports a profile with four digit tubes and two central points,
 or six tubes and four points. Six-digit time/date formats are `HH:MM:SS` and
 `DD.MM.YY`; four-digit formats are `HH:MM` and `DD.MM`. The cycle shows time
-for 40 seconds, then date, temperature, humidity and pressure for 5 seconds each.
+for 120 seconds, then date, temperature, humidity and pressure for 3 seconds each.
+The default digit transition is `crossfade`.
+Menu 07 sets individual durations. Zero disables a screen, or the whole cycle
+when set for time. Menu 08 controls night mode, start/end HHMM, tube and LED
+brightness limits and nighttime cycling. The first key wakes the clock for 30 seconds.
 Temperature is in °C and humidity in %, both rounded to tenths; pressure is
-rounded to integer mmHg. Unavailable data screens show time. Sensor readings are
+rounded to integer mmHg. Unavailable screens are skipped. Sensor readings are
 unavailable until the first successful measurement and after an acquisition error;
 the next successful measurement makes them available again.
 
@@ -38,8 +47,8 @@ LEFT / RIGHT select a menu item or move between digits. OK toggles digit
 adjustment, where LEFT / RIGHT change the focused value. The focused digit
 fades to black and brightens over 1.5 s while selecting and 500 ms while adjusting.
 Holding OK saves the draft. FN goes back, and holding FN closes the menu and
-discards the draft. Application settings stay in RAM, and time and date are
-written to the RTC.
+discards the draft. On the time screen hold FN for at least one second and release
+on the reference signal to round to the nearest minute. Seconds 30–59 round up.
 [Button settings and menu codes](apps/app_display/README.md#меню-настроек)
 
 Temperature and humidity leave the rightmost tube blank. The fraction starts
@@ -112,8 +121,11 @@ cmake --build --preset Release
 ```
 
 ELF: `build/Release/nexnclxck-one-fw.elf`. The `Debug` preset uses `-Og -g3`;
-`Release` uses `-Os -g0` and LTO when supported by the toolchain. Linker script:
-`STM32F051xx_FLASH.ld`. OpenOCD targets: `flash` (program/verify/reset),
+`Release` uses `-Os -g0` and LTO when supported by the toolchain.
+`cmake/settings.ld` supplements `STM32F051xx_FLASH.ld` and checks that the image
+fits below the last 1 KiB page. A save briefly stops HV and display scanning.
+With one record and a trailing CRC, an interrupted save can restore defaults
+on the next boot. OpenOCD targets include `flash` (program/verify/reset),
 `reset` and `erase` (the entire Flash).
 
 ## C coding style
@@ -149,6 +161,10 @@ recorded revision.
 
 ## Console
 
+The default build temporarily omits the `bme280`, `hv` and `buzzer` commands
+and their monitors to save Flash. Configure CMake with `-DAPP_CLI_DEVICE_COMMANDS=ON`
+to restore them. Sensor, HV and sound operation is independent of this option.
+
 ```text
 wsh --exec
 clock set -d 2026-11-14 -t 12:34:56
@@ -157,6 +173,8 @@ clock set -d 2026-11-14 -t 12:34:56
 | Task | Command |
 | --- | --- |
 | RTC status and calendar | `clock` |
+| Absolute RTC trim in ppm (−487..488, positive speeds up, zero resets) | `clock set --ppm -15` |
+| Adjust existing trim for 18 seconds gained in 14 days (negative for loss) | `clock set --error 18 --days 14` |
 | Set date and time | `clock set -d 2026-11-14 -t 12:34:56` |
 | Latest BME280 result / monitor | `bme280` / `bme280 -w` |
 | RX ring overflows and UART / DMA errors since boot | `uart` |
@@ -178,9 +196,9 @@ clock set -d 2026-11-14 -t 12:34:56
 | Turn lighting off | `light set --brightness 0` |
 | Restore startup lighting parameters | `light reset` |
 
-`set` options can be combined. Date and time must be supplied together;
-supported years are 2000..2099. Numeric options accept unsigned decimal values
-without suffixes; lighting colors use `0xRRGGBB`. All arguments are validated
+Supply date and time together (years 2000..2099). Set RTC trim separately
+with either `--ppm` or `--error` and `--days`. Only `--ppm` and `--error`
+accept signed decimal values. Lighting colors use `0xRRGGBB`. All arguments are validated
 before changes are applied. Unknown and repeated options are rejected.
 `-h` / `--help` shows help without performing an action.
 
@@ -193,8 +211,7 @@ Brightness 0 turns lighting off, 255 gives full brightness. UI, CLI and the
 renderer all use the full 8-bit range. RGB colors remain `0xRRGGBB`. Options can be
 changed independently; omitted values are preserved. Short forms are `-e`
 for effect, `-s` for speed and `-b` for brightness. Changes are rendered from
-the main loop and sent asynchronously via DMA. Settings are held in RAM
-and return to startup defaults after reset.
+the main loop and sent asynchronously via DMA. Lighting settings are saved to Flash.
 `light reset` restores `static`, colors `0xFF5008` / `0x0020FF`, speed 128/255
 and brightness 64/255 (about 25%), and restarts the effect phase while preserving the LED count.
 Animated effects render every 33 ms; static lighting renders when needed.
