@@ -54,7 +54,7 @@ const char* const app_ui_points_names[APP_UI_POINTS_COUNT] = {
 
 const char* const app_ui_exercise_names[APP_UI_EXERCISE_COUNT] = {"all", "single", "time"};
 
-static app_ui_effect_settings_t settings;
+static app_ui_effect_settings_t settings = {.effect = APP_UI_EFFECT_CROSSFADE};
 
 static struct {
     uint8_t previous[NIXIE_MAX_ELEMENTS];

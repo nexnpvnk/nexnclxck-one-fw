@@ -85,7 +85,9 @@ void app_main(void) {
     }
 
     (void)bsp_i2c_init();
-    (void)app_sound_beep(2800U, 100U);
+    if (!app_ui_is_night()) {
+        (void)app_sound_beep(2800U, 100U);
+    }
 
     while (1) {
         bool power_ready = app_hv_process();

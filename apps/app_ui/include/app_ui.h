@@ -69,13 +69,14 @@ extern const char* const app_ui_effect_names[APP_UI_EFFECT_COUNT];
 extern const char* const app_ui_points_names[APP_UI_POINTS_COUNT];
 extern const char* const app_ui_exercise_names[APP_UI_EXERCISE_COUNT];
 
-/* Foreground-only. Settings are applied together and remain in RAM. */
+/* Foreground-only. Settings are applied together. */
 app_ui_effect_settings_t app_ui_get_effect_settings(void);
 bool app_ui_set_effect_settings(const app_ui_effect_settings_t* settings);
 
 /* Foreground-only. Call after app_display_init(); geometry comes from the fixed
  * upper-board profile. A failed initialization disables UI; issue may be NULL. */
 nixie_status_t app_ui_init(nixie_issue_t* issue);
+bool app_ui_is_night(void);
 /* Foreground-only. can_render is the illumination state from app_display_process().
  * False suppresses normal rendering and clears any interrupted exercise frame.
  * A transient RTC read failure retains ordinary accepted content. */

@@ -29,6 +29,7 @@ static uint32_t last_render_ms;
 
 static uint8_t led_count;
 static uint8_t brightness;
+static uint8_t brightness_limit = UINT8_MAX;
 
 static bool initialized;
 static bool dirty;
@@ -182,6 +183,17 @@ bool app_light_set_brightness(uint8_t value) {
     return true;
 }
 
+/**
+ * \brief           Limit the rendered brightness independently of the day settings
+ * \param[in]       limit: Maximum output level, 255 removes the limit
+ */
+void app_light_set_limit(uint8_t limit) {
+    if (brightness_limit != limit) {
+        brightness_limit = limit;
+        dirty = true;
+    }
+}
+
 void app_light_set_preview(const app_light_status_t* draft, uint16_t focus_leds) {
     if (!initialized) {
         return;
@@ -272,7 +284,7 @@ void app_light_process(void) {
         ledfx_config_t rendered = config;
         ledfx_rgb_t pixels[BSP_WS2812_MAX_LEDS];
         uint64_t elapsed_ms = preview_active ? preview_elapsed_ms : effect_elapsed_ms;
-        uint8_t level = brightness;
+        uint8_t level = brightness < brightness_limit ? brightness : brightness_limit;
 
         if (preview_active) {
             rendered.effect = preview.effect;

@@ -35,6 +35,7 @@ bool app_light_set_colors(ledfx_rgb_t primary, ledfx_rgb_t secondary);
 /* Speed and brightness use the full 0..255 range in the application and renderer. */
 bool app_light_set_speed(uint8_t speed);
 bool app_light_set_brightness(uint8_t brightness);
+void app_light_set_limit(uint8_t limit);
 
 /* Foreground-only. Copy a temporary lighting draft, or pass NULL to render the
  * committed settings with the indicated focus LEDs. NULL and a zero mask clear both. */

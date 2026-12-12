@@ -12,19 +12,13 @@
 #include <stddef.h>
 #include <string.h>
 
-#define APP_UI_TIME_MS             40000U
-#define APP_UI_INFO_MS             5000U
-#define APP_UI_MANUAL_MS           10000U
-#define APP_UI_SECONDS_PER_MINUTE  60U
+#define APP_UI_WAKE_MS              30000U
+#define APP_UI_MANUAL_MS            10000U
+#define APP_UI_SECONDS_PER_MINUTE   60U
 
-#define APP_UI_CATHODE_INTERVAL_MS 300000U
-#define APP_UI_CATHODE_POLL_MS     10U
-#define APP_UI_CATHODE_STEP_MS     250U
-
-_Static_assert(
-    APP_DISPLAY_MAX_DIGITS*(NIXIE_DIGIT_COUNT + 1U) * APP_UI_CATHODE_STEP_MS <= APP_UI_TIME_MS,
-    "Cathode exercise must fit the time screen"
-);
+#define APP_UI_CATHODE_INTERVAL_MS  300000U
+#define APP_UI_CATHODE_POLL_MS      10U
+#define APP_UI_CATHODE_STEP_MS      250U
 
 #define APP_UI_MENU_TIMEOUT_MS      30000U
 #define APP_UI_MENU_REPEAT_DELAY_MS 400U
@@ -59,6 +53,8 @@ typedef enum {
     MENU_DATE,
     MENU_VOLTAGE,
     MENU_SOUND,
+    MENU_AUTO,
+    MENU_NIGHT,
     MENU_GROUP_COUNT,
 } menu_group_t;
 
@@ -83,6 +79,17 @@ typedef enum {
     SETTING_VOLTAGE,
     SETTING_SOUND_ENABLED,
     SETTING_SOUND_VOLUME,
+    SETTING_AUTO_TIME,
+    SETTING_AUTO_DATE,
+    SETTING_AUTO_TEMPERATURE,
+    SETTING_AUTO_HUMIDITY,
+    SETTING_AUTO_PRESSURE,
+    SETTING_NIGHT_ENABLED,
+    SETTING_NIGHT_START,
+    SETTING_NIGHT_END,
+    SETTING_NIGHT_DISPLAY,
+    SETTING_NIGHT_LIGHT,
+    SETTING_NIGHT_AUTO,
     SETTING_COUNT,
 } setting_id_t;
 
@@ -106,6 +113,8 @@ static const struct {
     [MENU_LIGHT] = {SETTING_LIGHT_BRIGHTNESS, SETTING_LIGHT_SECONDARY_BLUE - SETTING_LIGHT_BRIGHTNESS + 1U},
     [MENU_VOLTAGE] = {SETTING_VOLTAGE, 0U},
     [MENU_SOUND] = {SETTING_SOUND_ENABLED, SETTING_SOUND_VOLUME - SETTING_SOUND_ENABLED + 1U},
+    [MENU_AUTO] = {SETTING_AUTO_TIME, SCREEN_COUNT},
+    [MENU_NIGHT] = {SETTING_NIGHT_ENABLED, SETTING_COUNT - SETTING_NIGHT_ENABLED},
 };
 
 static const ledfx_rgb_t light_palette[] = {
@@ -150,9 +159,37 @@ static const setting_range_t setting_ranges[SETTING_COUNT] = {
     [SETTING_VOLTAGE] = {APP_HV_MIN_VOLTAGE_V, APP_HV_MAX_VOLTAGE_V, 3U},
     [SETTING_SOUND_ENABLED] = {0U, 1U, 0U},
     [SETTING_SOUND_VOLUME] = {0U, 100U, 3U},
+    [SETTING_AUTO_TIME] = {0U, 9999U, 4U},
+    [SETTING_AUTO_DATE] = {0U, 99U, 2U},
+    [SETTING_AUTO_TEMPERATURE] = {0U, 99U, 2U},
+    [SETTING_AUTO_HUMIDITY] = {0U, 99U, 2U},
+    [SETTING_AUTO_PRESSURE] = {0U, 99U, 2U},
+    [SETTING_NIGHT_ENABLED] = {0U, 1U, 0U},
+    [SETTING_NIGHT_START] = {0U, 2359U, 4U},
+    [SETTING_NIGHT_END] = {0U, 2359U, 4U},
+    [SETTING_NIGHT_DISPLAY] = {0U, NIXIE_BRIGHTNESS_MAX, 4U},
+    [SETTING_NIGHT_LIGHT] = {0U, UINT8_MAX, 3U},
+    [SETTING_NIGHT_AUTO] = {0U, 1U, 0U},
 };
 
+_Static_assert(SETTING_NIGHT_ENABLED - SETTING_AUTO_TIME == SCREEN_COUNT, "One duration per screen");
+
+static uint16_t options[SETTING_COUNT - SETTING_AUTO_TIME] = {
+    [SCREEN_TIME] = 120U,
+    [SCREEN_DATE] = 3U,
+    [SCREEN_TEMPERATURE] = 3U,
+    [SCREEN_HUMIDITY] = 3U,
+    [SCREEN_PRESSURE] = 3U,
+    [SETTING_NIGHT_START - SETTING_AUTO_TIME] = 2300U,
+    [SETTING_NIGHT_END - SETTING_AUTO_TIME] = 700U,
+    [SETTING_NIGHT_DISPLAY - SETTING_AUTO_TIME] = 150U,
+};
+
+static bool night;
+static bool waking;
+static uint32_t wake_ms;
 static bool sync_on_release;
+
 static const uint16_t decimal_places[] = {1U, 10U, 100U, 1000U, 10000U};
 
 static const nixie_board_t* board;
@@ -267,15 +304,52 @@ static nixie_status_t prv_validate_layout(
     return prv_report(issue, NIXIE_OK, UINT8_MAX);
 }
 
+/**
+ * \brief           Report the scheduled quiet interval, including temporary wake
+ * \return          True when application sounds should be suppressed
+ */
+bool app_ui_is_night(void) {
+    return night;
+}
+
+/**
+ * \brief           Apply a half-open local time interval, including across midnight
+ * \param[in]       time: Current RTC snapshot
+ * \param[in]       now: Monotonic time in milliseconds
+ */
+static void prv_schedule(const app_clock_datetime_t* time, uint32_t now) {
+    uint16_t start = options[SETTING_NIGHT_START - SETTING_AUTO_TIME];
+    uint16_t end = options[SETTING_NIGHT_END - SETTING_AUTO_TIME];
+    uint16_t hm = time->hour * 100U + time->minute;
+    bool was_dim = night && !waking;
+
+    night = options[SETTING_NIGHT_ENABLED - SETTING_AUTO_TIME] != 0U &&
+            (start <= end ? hm >= start && hm < end : hm >= start || hm < end);
+    if (!night || (uint32_t)(now - wake_ms) >= APP_UI_WAKE_MS) {
+        waking = false;
+    }
+    if (was_dim != (night && !waking)) {
+        screen = SCREEN_TIME;
+        manual = false;
+        screen_started_ms = now;
+        prv_defer_cathode_exercise(now);
+        app_ui_effect_reset();
+    }
+    app_light_set_limit(night && !waking ? (uint8_t)options[SETTING_NIGHT_LIGHT - SETTING_AUTO_TIME] : UINT8_MAX);
+}
+
 nixie_status_t app_ui_init(nixie_issue_t* issue) {
-    initialized = false;
-    view_started = false;
     const app_display_profile_t* profile = app_display_profile();
     app_display_status_t display_status;
+    app_clock_datetime_t time;
+    nixie_status_t result;
+
+    initialized = false;
+    view_started = false;
     if (!app_display_get_status(&display_status)) {
         return prv_report(issue, NIXIE_NOT_READY, UINT8_MAX);
     }
-    nixie_status_t result = prv_validate_layout(&profile->board, profile->layout, issue);
+    result = prv_validate_layout(&profile->board, profile->layout, issue);
     if (result != NIXIE_OK) {
         return result;
     }
@@ -301,6 +375,9 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
             digit_dot_elements |= (uint16_t)(1U << element_idx);
             ++digit_dot_count;
         }
+    }
+    if (app_clock_get(&time)) {
+        prv_schedule(&time, screen_started_ms);
     }
     initialized = true;
     return NIXIE_OK;
@@ -368,6 +445,7 @@ static void prv_step_screen(int8_t direction) {
  * \param[in]       now: Monotonic time in milliseconds
  */
 static void prv_menu_close(uint32_t now) {
+    wake_ms = now;
     menu.level = MENU_CLOSED;
     menu.direction = 0;
     menu.saving = false;
@@ -541,6 +619,18 @@ static nixie_status_t prv_menu_access(bool write) {
 
     if (prv_menu_is_calendar()) {
         return prv_menu_clock_access(write);
+    }
+    if (id >= SETTING_AUTO_TIME) {
+        uint16_t* option = &options[id - SETTING_AUTO_TIME];
+
+        if (!write) {
+            *value = *option;
+        } else if ((id == SETTING_NIGHT_START || id == SETTING_NIGHT_END) && *value % 100U >= 60U) {
+            return NIXIE_INVALID_ARGUMENT;
+        } else {
+            *option = *value;
+        }
+        return NIXIE_OK;
     }
     if (menu.group == MENU_LIGHT) {
         return prv_access_light(id, value, write ? LIGHT_SETTING_APPLY : LIGHT_SETTING_READ)
@@ -850,6 +940,15 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     }
     if (event == APP_UI_EVENT_PRESS) {
         sync_on_release = false;
+        if (night) {
+            wake_ms = now;
+            if (!waking) {
+                waking = true;
+                app_light_set_limit(UINT8_MAX);
+                prv_menu_close(now);
+                return;
+            }
+        }
         menu.error = false;
         if (transition_frame_present) {
             app_ui_effect_reset();
@@ -875,7 +974,9 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
             pending_menu_keys |= key_mask;
             menu.direction = 0;
         }
-        (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_DURATION_MS);
+        if (!night) {
+            (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_DURATION_MS);
+        }
         return;
     }
     if (event == APP_UI_EVENT_RELEASE) {
@@ -915,7 +1016,9 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
             sync_on_release = true;
         }
     }
-    (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_DURATION_MS * 4U);
+    if (!night) {
+        (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_DURATION_MS * 4U);
+    }
 }
 
 static void prv_set_point(uint8_t* symbols, uint8_t point) {
@@ -1069,7 +1172,7 @@ static bool prv_cathode_exercise_ready(void) {
  *                  or `NIXIE_NOT_READY` if the display cannot light the digits.
  */
 nixie_status_t app_ui_request_cathode_exercise(void) {
-    if (!initialized || !prv_cathode_exercise_ready()) {
+    if (!initialized || night || !prv_cathode_exercise_ready()) {
         return NIXIE_NOT_READY;
     }
     if (cathode_exercise.requested ||
@@ -1105,8 +1208,7 @@ static bool prv_run_cathode_exercise(uint32_t now) {
          manual ||
          pending_menu_keys != 0U ||
          screen != SCREEN_TIME ||
-         now - cathode_exercise.last_start_ms < APP_UI_CATHODE_INTERVAL_MS ||
-         now - screen_started_ms > APP_UI_TIME_MS - step_count * APP_UI_CATHODE_STEP_MS)) {
+         now - cathode_exercise.last_start_ms < APP_UI_CATHODE_INTERVAL_MS)) {
         return false;
     }
     if (!prv_cathode_exercise_ready()) {
@@ -1218,7 +1320,15 @@ static void prv_show_menu(uint32_t now) {
         }
         focus = menu.cursor - start * APP_UI_DIGITS_PER_PAIR;
     } else {
-        uint8_t digits = setting_ranges[prv_menu_setting()].digits;
+        setting_id_t id = prv_menu_setting();
+        uint8_t digits = setting_ranges[id].digits;
+
+        if (id == SETTING_NIGHT_START || id == SETTING_NIGHT_END) {
+            uint8_t top = prv_numeric_top_point();
+
+            prv_set_point(frame.symbols, top);
+            prv_set_point(frame.symbols, top + 1U);
+        }
 
         if (digits == 0U) {
             (void)prv_put_unsigned(frame.symbols, menu.draft[0], layout->digit_count);
@@ -1249,7 +1359,15 @@ static void prv_show_menu(uint32_t now) {
 
 static void prv_update_view(uint32_t now, bool can_render) {
     app_clock_datetime_t datetime;
+    app_bme280_readings_t readings;
+    const app_bme280_readings_t* sample;
+    app_display_frame_t frame = {.element_count = board->element_count};
+    uint32_t duration;
     bool time_valid;
+    bool date_valid;
+    bool automatic;
+    bool formatted = true;
+
     if (!prv_read_clock(&datetime, &time_valid)) {
         if (can_render) {
             if (transition_frame_present) {
@@ -1259,24 +1377,36 @@ static void prv_update_view(uint32_t now, bool can_render) {
         }
         return;
     }
-    bool date_valid = time_valid && app_clock_datetime_is_valid(&datetime);
-    app_bme280_readings_t readings;
-    const app_bme280_readings_t* sample = app_bme280_get(&readings) ? &readings : NULL;
-    uint32_t duration = manual ? APP_UI_MANUAL_MS : (screen == SCREEN_TIME ? APP_UI_TIME_MS : APP_UI_INFO_MS);
-    if ((uint32_t)(now - screen_started_ms) >= duration ||
-        (manual && !prv_screen_available(screen, date_valid, sample))) {
-        screen = manual ? SCREEN_TIME : (screen_t)((screen + 1U) % SCREEN_COUNT);
+    if (time_valid) {
+        prv_schedule(&datetime, now);
+    }
+    if (can_render && !night && prv_run_cathode_exercise(now)) {
+        return;
+    }
+    date_valid = time_valid && app_clock_datetime_is_valid(&datetime);
+    sample = app_bme280_get(&readings) ? &readings : NULL;
+    automatic =
+        options[SCREEN_TIME] != 0U && (!night || (!waking && options[SETTING_NIGHT_AUTO - SETTING_AUTO_TIME] != 0U));
+    duration = manual ? APP_UI_MANUAL_MS : (uint32_t)options[screen] * 1000U;
+    if (((manual || automatic) && (uint32_t)(now - screen_started_ms) >= duration) ||
+        (!manual && !automatic && screen != SCREEN_TIME) ||
+        !prv_screen_available(screen, date_valid, sample)) {
+        if (manual || !automatic) {
+            screen = SCREEN_TIME;
+        } else {
+            do {
+                screen = (screen_t)((screen + 1U) % SCREEN_COUNT);
+            } while (screen != SCREEN_TIME &&
+                     (options[screen] == 0U || !prv_screen_available(screen, date_valid, sample)));
+        }
         manual = false;
         screen_started_ms = now;
     }
-    screen_t shown = prv_screen_available(screen, date_valid, sample) ? screen : SCREEN_TIME;
     if (!can_render) {
         return;
     }
-    app_display_frame_t frame = {.element_count = board->element_count};
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
-    bool formatted = true;
-    switch (shown) {
+    switch (screen) {
         case SCREEN_DATE:
             prv_put_pair(frame.symbols, 0U, datetime.day);
             prv_put_pair(frame.symbols, APP_UI_DIGITS_PER_PAIR, datetime.month);
@@ -1330,7 +1460,14 @@ static void prv_update_view(uint32_t now, bool can_render) {
         frame.dot_elements = 0U;
         frame.blink_elements = prv_render_time(frame.symbols, &datetime, time_valid);
     }
-    if (app_ui_effect_present(&frame, (uint8_t)shown, now, &transition_frame_present) == NIXIE_OK) {
+    if (night && !waking) {
+        frame.dimming_pm = NIXIE_BRIGHTNESS_MAX - options[SETTING_NIGHT_DISPLAY - SETTING_AUTO_TIME];
+        frame.blink_elements = 0U;
+        if (screen == SCREEN_TIME) {
+            frame.dot_elements = 0U;
+        }
+        prv_present_view(&frame);
+    } else if (app_ui_effect_present(&frame, (uint8_t)screen, now, &transition_frame_present) == NIXIE_OK) {
         cathode_exercise.frame_present = false;
         menu.frame_present = false;
     }
@@ -1388,9 +1525,6 @@ void app_ui_process(bool can_render) {
         } else if (menu.group != MENU_LIGHT) {
             app_light_set_preview(NULL, 0U);
         }
-        return;
-    }
-    if (can_render && prv_run_cathode_exercise(now)) {
         return;
     }
     prv_update_view(now, can_render);

@@ -42,6 +42,7 @@ typedef struct {
     /* Select logical elements gated by the board RTC phase. Gating applies to
      * the whole shared anode; the application must group its elements accordingly. */
     uint16_t blink_elements;
+    uint16_t dimming_pm; /* Reduce the maximum brightness from 1000, independently of the day level. */
     uint8_t element_count;
     uint8_t blend;           /* Share of the pulse budget for blend_symbols, from 0 to 255. */
     bool use_profile_output; /* Render temporary controls at the profile's startup brightness and timing. */

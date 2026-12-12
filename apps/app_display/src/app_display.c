@@ -48,6 +48,13 @@ static nixie_status_t prv_compile_configuration(
     frame.symbols = content->symbols;
     frame.blend_symbols = content->blend != 0U ? content->blend_symbols : NULL;
     frame.brightness_pm = use_profile_output ? profile->brightness_pm : candidate->brightness_pm;
+    if (content->dimming_pm > NIXIE_BRIGHTNESS_MAX || frame.brightness_pm > NIXIE_BRIGHTNESS_MAX) {
+        last_issue = (nixie_issue_t){NIXIE_INVALID_ARGUMENT, UINT8_MAX};
+        return last_issue.status;
+    }
+    if (frame.brightness_pm > NIXIE_BRIGHTNESS_MAX - content->dimming_pm) {
+        frame.brightness_pm = NIXIE_BRIGHTNESS_MAX - content->dimming_pm;
+    }
     frame.dot_elements = content->dot_elements;
     for (uint8_t idx = 0U; idx < caps->anode_count; ++idx) {
         uint32_t attenuation = content->attenuation[idx];
@@ -140,6 +147,7 @@ nixie_status_t app_display_present(const app_display_frame_t* frame) {
     }
     /* Cache only accepted content. BUSY leaves it unchanged so the UI can retry. */
     if (frame->use_profile_output == current_frame.use_profile_output &&
+        frame->dimming_pm == current_frame.dimming_pm &&
         frame->dot_elements == current_frame.dot_elements &&
         frame->blink_elements == current_frame.blink_elements &&
         frame->blend == current_frame.blend &&
