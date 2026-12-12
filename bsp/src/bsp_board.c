@@ -129,3 +129,16 @@ void bsp_board_init(void) {
     bsp_hv_hw_init();
     bsp_nixie_hw_init();
 }
+
+void bsp_board_get_uid(uint8_t uid[BSP_BOARD_UID_SIZE]) {
+    const volatile uint32_t* src = (const volatile uint32_t*)UID_BASE;
+
+    for (uint32_t i = 0U; i < BSP_BOARD_UID_SIZE; i += 4U) {
+        uint32_t word = *src++;
+
+        uid[i + 0U] = (uint8_t)(word >> 0U);
+        uid[i + 1U] = (uint8_t)(word >> 8U);
+        uid[i + 2U] = (uint8_t)(word >> 16U);
+        uid[i + 3U] = (uint8_t)(word >> 24U);
+    }
+}

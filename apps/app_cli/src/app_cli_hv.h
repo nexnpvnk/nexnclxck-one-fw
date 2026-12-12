@@ -1,7 +1,7 @@
 #ifndef APP_CLI_HV_H
 #define APP_CLI_HV_H
 
-#include "wsh_shell.h"
+#include "wsh_shell_cmd.h"
 
 #ifdef __cplusplus
 extern "C" {

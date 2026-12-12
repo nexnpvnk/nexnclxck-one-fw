@@ -10,6 +10,7 @@
 #include "app_cli_clock.h"
 #include "app_cli_display.h"
 #include "app_cli_hv.h"
+#include "app_cli_info.h"
 #include "app_cli_light.h"
 #include "bsp_time.h"
 #include "wsh_shell.h"
@@ -17,6 +18,7 @@
 #define APP_CLI_WATCH_INTERVAL_MS 1000U
 
 static const WshShellCmd_t* app_cli_commands[] = {
+    &app_cli_info_cmd,
     &app_cli_clock_cmd,
     &app_cli_bme280_cmd,
     &app_cli_buzzer_cmd,
@@ -54,7 +56,7 @@ void app_cli_watch_start(const app_cli_watch_t* source) {
     }
     watch.source = source;
     watch.last_print_ms = bsp_time_ms();
-    WSH_SHELL_PRINT_SYS("%s watch; Ctrl+C to stop output\n", source->name);
+    WSH_SHELL_PRINT_SYS("%s watch\n", source->name);
 }
 
 bool app_cli_init(WshShell_t* shell) {
