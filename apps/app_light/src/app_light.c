@@ -37,6 +37,8 @@ static uint32_t last_render_ms;
 static uint8_t led_count;
 static uint8_t brightness;
 static uint8_t brightness_limit = UINT8_MAX;
+static ledfx_rgb_t indicator;
+static bool indicator_active;
 
 static bool initialized;
 static bool dirty;
@@ -201,6 +203,23 @@ void app_light_set_limit(uint8_t limit) {
     }
 }
 
+/**
+ * \brief           Override the rendered color without changing the saved effect or its phase
+ * \param[in]       color: Sensor color to copy or `NULL` to remove it
+ */
+void app_light_set_indicator(const ledfx_rgb_t* color) {
+    if (color != NULL) {
+        if (indicator_active && memcmp(&indicator, color, sizeof(indicator)) == 0) {
+            return;
+        }
+        indicator = *color;
+    } else if (!indicator_active) {
+        return;
+    }
+    indicator_active = color != NULL;
+    dirty = true;
+}
+
 void app_light_set_preview(const app_light_status_t* draft, uint16_t focus_leds) {
     if (!initialized) {
         return;
@@ -286,7 +305,8 @@ void app_light_process(void) {
     now = bsp_time_ms();
     prv_update_effect_time(now);
 
-    animated = (preview_active ? preview.effect : config.effect) != LEDFX_EFFECT_STATIC;
+    animated = preview_active ? preview.effect != LEDFX_EFFECT_STATIC
+                              : !indicator_active && config.effect != LEDFX_EFFECT_STATIC;
     if (dirty || (animated && (uint32_t)(now - last_render_ms) >= APP_LIGHT_FRAME_MS)) {
         ledfx_config_t rendered = config;
         ledfx_rgb_t pixels[BSP_WS2812_MAX_LEDS];
@@ -299,6 +319,9 @@ void app_light_process(void) {
             rendered.secondary = preview.secondary;
             rendered.speed = preview.speed;
             level = preview.brightness;
+        } else if (indicator_active) {
+            rendered.effect = LEDFX_EFFECT_STATIC;
+            rendered.primary = indicator;
         }
         if (!ledfx_render(&rendered, pixels, led_count, elapsed_ms)) {
             return;

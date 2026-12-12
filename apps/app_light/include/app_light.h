@@ -36,6 +36,8 @@ bool app_light_set_colors(ledfx_rgb_t primary, ledfx_rgb_t secondary);
 bool app_light_set_speed(uint8_t speed);
 bool app_light_set_brightness(uint8_t brightness);
 void app_light_set_limit(uint8_t limit);
+/* Temporary static color for a sensor view. NULL restores the running effect. */
+void app_light_set_indicator(const ledfx_rgb_t* color);
 
 /* Foreground-only. Copy a temporary lighting draft, or pass NULL to render the
  * committed settings with the indicated focus LEDs. NULL and a zero mask clear both. */
