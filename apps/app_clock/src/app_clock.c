@@ -157,6 +157,56 @@ app_clock_set_result_t app_clock_set(const app_clock_datetime_t* datetime) {
     return bsp_rtc_write(&bsp_rtc_datetime) ? APP_CLOCK_SET_OK : APP_CLOCK_SET_RTC_ERROR;
 }
 
+/**
+ * \brief           Synchronize to the nearest minute, including midnight and year rollover
+ * \return          True after a successful calendar write
+ */
+bool app_clock_round_minute(void) {
+    app_clock_datetime_t time;
+
+    if (!app_clock_get(&time) || !app_clock_datetime_is_valid(&time)) {
+        return false;
+    }
+    if (time.second >= 30U) {
+        ++time.minute;
+    }
+    if (time.minute == 60U) {
+        time.minute = 0U;
+        ++time.hour;
+    }
+    if (time.hour == 24U) {
+        time.hour = 0U;
+        ++time.day;
+        if (time.day > app_clock_days_in_month(time.year, time.month)) {
+            time.day = 1U;
+            ++time.month;
+            if (time.month == 13U) {
+                time.month = 1U;
+                time.year = time.year == APP_CLOCK_YEAR_MAX ? APP_CLOCK_YEAR_MIN : time.year + 1U;
+            }
+        }
+    }
+    time.second = 0U;
+    return app_clock_set(&time) == APP_CLOCK_SET_OK;
+}
+
+/**
+ * \brief           Set the RTC rate without writing the time
+ * \param[in]       ppm: Signed correction in parts per million
+ * \return          True if supported and accepted by the RTC
+ */
+bool app_clock_calibrate(int32_t ppm) {
+    return ppm >= INT16_MIN && ppm <= INT16_MAX && bsp_rtc_calibrate((int16_t)ppm);
+}
+
+/**
+ * \brief           Read the RTC rate correction
+ * \return          Signed correction in ppm
+ */
+int16_t app_clock_calibration(void) {
+    return bsp_rtc_calibration();
+}
+
 app_clock_status_t app_clock_get_status(void) {
     bsp_rtc_status_t hardware = bsp_rtc_get_status();
 

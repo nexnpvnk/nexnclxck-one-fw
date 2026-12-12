@@ -46,6 +46,9 @@ typedef enum {
 /* Read a consistent calendar snapshot from the running RTC. */
 bool app_clock_get(app_clock_datetime_t* datetime);
 app_clock_set_result_t app_clock_set(const app_clock_datetime_t* datetime);
+bool app_clock_round_minute(void);
+bool app_clock_calibrate(int32_t ppm);
+int16_t app_clock_calibration(void);
 uint8_t app_clock_days_in_month(uint16_t year, uint8_t month);
 /* Pure calendar validation (2000..2099); does not access the RTC. */
 bool app_clock_datetime_is_valid(const app_clock_datetime_t* datetime);

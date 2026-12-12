@@ -25,6 +25,8 @@ typedef struct {
 
 bool bsp_rtc_read(bsp_rtc_datetime_t* datetime);
 bool bsp_rtc_write(const bsp_rtc_datetime_t* datetime);
+bool bsp_rtc_calibrate(int16_t ppm);
+int16_t bsp_rtc_calibration(void);
 bsp_rtc_status_t bsp_rtc_get_status(void);
 
 #ifdef __cplusplus

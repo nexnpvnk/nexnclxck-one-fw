@@ -135,6 +135,49 @@ bool bsp_rtc_write(const bsp_rtc_datetime_t* datetime) {
     return prv_rtc_end_update();
 }
 
+/**
+ * \brief           Apply smooth calibration over 32 seconds without stopping the calendar
+ * \param[in]       ppm: Signed correction, positive speeds up the clock
+ * \return          True when the requested calibration is programmed
+ */
+bool bsp_rtc_calibrate(int16_t ppm) {
+    uint32_t magnitude = (uint32_t)(ppm < 0 ? -ppm : ppm);
+    /* 2^20 oscillator cycles per window. 1048576 / 1000000 = 16384 / 15625. */
+    uint32_t pulses = (magnitude * 16384U + 7812U) / 15625U;
+    uint32_t value = ppm > 0 ? RTC_CALR_CALP | (512U - pulses) : pulses;
+    uint32_t start = bsp_time_ms();
+
+    if (!ready || ppm < -487 || ppm > 488) {
+        return false;
+    }
+    if (RTC->CALR == value) {
+        return true;
+    }
+    /* A previous write may still be pending after reset. Three ck_apre
+     * cycles at 256 Hz take less than 12 ms. Never wait for a stopped LSE. */
+    while ((RTC->ISR & RTC_ISR_RECALPF) != 0U) {
+        if ((uint32_t)(bsp_time_ms() - start) >= 20U) {
+            return false;
+        }
+    }
+    RTC->WPR = 0xCAU;
+    RTC->WPR = 0x53U;
+    RTC->CALR = value;
+    RTC->WPR = 0xFFU;
+    return RTC->CALR == value;
+}
+
+/**
+ * \brief           Read the programmed 32-second correction
+ * \return          Signed correction rounded to whole ppm
+ */
+int16_t bsp_rtc_calibration(void) {
+    uint32_t value = RTC->CALR;
+    int32_t pulses = ((value & RTC_CALR_CALP) != 0U ? 512 : 0) - (int32_t)(value & RTC_CALR_CALM);
+
+    return (int16_t)((pulses * 15625 + (pulses < 0 ? -8192 : 8192)) / 16384);
+}
+
 bsp_rtc_status_t bsp_rtc_get_status(void) {
     return (bsp_rtc_status_t){
         .ready = ready,

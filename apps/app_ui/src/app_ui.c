@@ -152,6 +152,7 @@ static const setting_range_t setting_ranges[SETTING_COUNT] = {
     [SETTING_SOUND_VOLUME] = {0U, 100U, 3U},
 };
 
+static bool sync_on_release;
 static const uint16_t decimal_places[] = {1U, 10U, 100U, 1000U, 10000U};
 
 static const nixie_board_t* board;
@@ -180,6 +181,7 @@ static struct {
     uint8_t cursor;
     int8_t direction;
     bool changed;
+    bool seconds_changed;
     bool saving;
     bool error;
     bool frame_present;
@@ -508,7 +510,9 @@ static nixie_status_t prv_menu_clock_access(bool write) {
         if (write) {
             datetime.hour = (uint8_t)menu.draft[0];
             datetime.minute = (uint8_t)menu.draft[1];
-            datetime.second = (uint8_t)menu.draft[2];
+            if (menu.seconds_changed) {
+                datetime.second = (uint8_t)menu.draft[2];
+            }
         } else {
             menu.draft[0] = datetime.hour;
             menu.draft[1] = datetime.minute;
@@ -720,6 +724,9 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
     if (next != *value) {
         *value = next;
         menu.changed = true;
+        if (menu.group == MENU_TIME && value == &menu.draft[2]) {
+            menu.seconds_changed = true;
+        }
         if (menu.group == MENU_LIGHT) {
             (void)prv_access_light(prv_menu_setting(), value, LIGHT_SETTING_PREVIEW);
         } else if (menu.group == MENU_DATE && value != &menu.draft[0]) {
@@ -788,6 +795,7 @@ static void prv_menu_ok(uint32_t now) {
         return;
     }
     menu.changed = false;
+    menu.seconds_changed = false;
     if (menu.level == MENU_GROUPS) {
         menu.item = 0U;
     }
@@ -841,6 +849,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
         menu.activity_ms = now;
     }
     if (event == APP_UI_EVENT_PRESS) {
+        sync_on_release = false;
         menu.error = false;
         if (transition_frame_present) {
             app_ui_effect_reset();
@@ -878,6 +887,12 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
             if (key == APP_UI_KEY_OK) {
                 prv_menu_ok(now);
             } else {
+                if (sync_on_release) {
+                    sync_on_release = false;
+                    if (!app_clock_round_minute()) {
+                        return;
+                    }
+                }
                 prv_menu_back(now);
             }
             last_poll_ms = now - APP_UI_POLL_MS;
@@ -896,6 +911,8 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
         } else if (key == APP_UI_KEY_FN && menu.level != MENU_CLOSED) {
             pending_menu_keys &= (uint8_t)~key_mask;
             prv_menu_close(now);
+        } else if (key == APP_UI_KEY_FN && screen == SCREEN_TIME) {
+            sync_on_release = true;
         }
     }
     (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_DURATION_MS * 4U);

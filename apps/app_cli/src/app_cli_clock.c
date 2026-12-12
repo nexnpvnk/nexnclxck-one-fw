@@ -7,13 +7,16 @@
 #include "app_clock.h"
 #include "wsh_shell.h"
 
-enum { OPT_DEFAULT, OPT_HELP, OPT_DATE, OPT_TIME, OPT_END };
+enum { OPT_DEFAULT, OPT_HELP, OPT_DATE, OPT_TIME, OPT_PPM, OPT_ERROR, OPT_DAYS, OPT_END };
 
 static const WshShellOption_t clock_set_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set date and time (both required)")},
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Date + time, ppm, or error + days")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
     {OPT_DATE, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-d", "--date", "Date YYYY-MM-DD (2000..2099)")},
     {OPT_TIME, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-t", "--time", "Time HH:MM:SS (00:00:00..23:59:59)")},
+    {OPT_PPM, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-p", "--ppm", "-487..488, 0 resets")},
+    {OPT_ERROR, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-e", "--error", "Seconds gained (+) or lost (-)")},
+    {OPT_DAYS, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-n", "--days", "Elapsed days (1..9999)")},
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
@@ -151,9 +154,11 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
     status = app_clock_get_status();
     WSH_SHELL_PRINT_SYS(
         "RTC      : %s\n"
-        "SOURCE   : %s\n",
+        "SOURCE   : %s\n"
+        "Trim     : %d ppm\n",
         status.rtc_ready ? "ready" : "not ready",
-        status.source_ready ? "ready" : "not ready"
+        status.source_ready ? "ready" : "not ready",
+        (int)app_clock_calibration()
     );
 
     if (!app_clock_get(&datetime)) {
@@ -164,6 +169,43 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
     WSH_SHELL_PRINT_SYS("Date/Time: ");
     prv_print_datetime(&datetime);
 
+    return WSH_SHELL_RET_STATE_SUCCESS;
+}
+
+/**
+ * \brief           Apply an absolute rate or compensate measured drift at the current rate
+ * \param[in]       values: Parsed clock options
+ * \return          Shell command result
+ */
+static WSH_SHELL_RET_STATE_t prv_calibrate(const char* values[]) {
+    bool absolute = values[OPT_PPM] != NULL;
+    const char* text = absolute ? values[OPT_PPM] : values[OPT_ERROR];
+    uint32_t days = 0U;
+    uint32_t magnitude = 0U;
+    int32_t ppm;
+
+    if (text == NULL ||
+        (absolute && (values[OPT_ERROR] != NULL || values[OPT_DAYS] != NULL)) ||
+        (!absolute && values[OPT_DAYS] == NULL)) {
+        return WSH_SHELL_RET_STATE_ERR_PARAM;
+    }
+    if (!app_cli_read_optional_decimal(text + (*text == '-' || *text == '+'), "magnitude", 0U, 999999U, &magnitude) ||
+        !app_cli_read_optional_decimal(values[OPT_DAYS], "--days", 1U, 9999U, &days)) {
+        return WSH_SHELL_RET_STATE_ERR_PARAM;
+    }
+    if (!absolute) {
+        /* 1e6 / 86400 = 625 / 54. Round the magnitude before assigning the sign. */
+        magnitude = (magnitude * 625U + days * 27U) / (days * 54U);
+    }
+    ppm = *text == '-' ? -(int32_t)magnitude : (int32_t)magnitude;
+    if (!absolute) {
+        ppm = app_clock_calibration() - ppm;
+    }
+    if (!app_clock_calibrate(ppm)) {
+        WSH_SHELL_PRINT_ERR("RTC busy or trim outside -487..488 ppm\n");
+        return WSH_SHELL_RET_STATE_ERROR;
+    }
+    WSH_SHELL_PRINT_INFO("Trim %d ppm\n", (int)ppm);
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
 
@@ -194,6 +236,9 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     }
     date_text = values[OPT_DATE];
     time_text = values[OPT_TIME];
+    if (values[OPT_PPM] != NULL || values[OPT_ERROR] != NULL || values[OPT_DAYS] != NULL) {
+        return date_text == NULL && time_text == NULL ? prv_calibrate(values) : WSH_SHELL_RET_STATE_ERR_PARAM;
+    }
     if (date_text == NULL || time_text == NULL) {
         WSH_SHELL_PRINT_WARN("--date and --time required\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
@@ -234,7 +279,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
 static const WshShellCmd_t clock_set_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "set",
-    .Descr = "Set RTC date and time",
+    .Descr = "Set calendar or RTC trim",
     .Options = clock_set_opts,
     .OptNum = WSH_SHELL_ARR_LEN(clock_set_opts),
     .Handler = prv_set_handler,

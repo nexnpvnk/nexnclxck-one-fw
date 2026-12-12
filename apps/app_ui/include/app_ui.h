@@ -85,7 +85,8 @@ nixie_status_t app_ui_request_cathode_exercise(void);
 /* Foreground-only. Input reports PRESS, optionally one LONG_PRESS, then RELEASE.
  * UI chooses the action and sound. Events are handled even when rendering is
  * unavailable; invalid keys/events and calls before initialization are ignored.
- * LEFT/RIGHT browse normal views. OK opens settings; FN returns to time.
+ * LEFT/RIGHT browse normal views. OK opens settings. Short FN returns to time.
+ * Release a long FN on the clock screen to synchronize to the nearest minute.
  * In the menu, LEFT/RIGHT choose a group, item or digit. Short OK opens the item
  * or toggles digit adjustment, where LEFT/RIGHT change the focused value. Long OK
  * confirms the entire draft. Short FN goes back, and long FN discards the draft
