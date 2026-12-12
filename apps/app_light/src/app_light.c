@@ -1,6 +1,7 @@
 
 #include "app_light.h"
 
+#include "app_config.h"
 #include "bsp_time.h"
 #include "bsp_ws2812.h"
 
@@ -9,6 +10,12 @@
 
 #define APP_LIGHT_FRAME_MS  33U
 #define APP_LIGHT_FOCUS_DIM 4U
+
+_Static_assert((unsigned)APP_CFG_LIGHT_EFFECT < LEDFX_EFFECT_COUNT, "Unknown factory lighting effect");
+_Static_assert(
+    APP_CFG_LIGHT_SPEED <= UINT8_MAX && APP_CFG_LIGHT_BRIGHTNESS <= UINT8_MAX,
+    "Lighting speed and brightness must fit in a byte"
+);
 
 /* Compare the complete RGB representation without reading padding. */
 _Static_assert(sizeof(bsp_ws2812_rgb_t) == 3U, "WS2812 RGB must contain three packed bytes");
@@ -100,14 +107,14 @@ bool app_light_reset(void) {
     }
 
     config = (ledfx_config_t){
-        .effect = LEDFX_EFFECT_STATIC,
-        .primary = {255U, 80U, 8U},
-        .secondary = {0U, 32U, 255U},
-        .speed = 128U,
+        .effect = APP_CFG_LIGHT_EFFECT,
+        .primary = APP_CFG_LIGHT_PRIMARY,
+        .secondary = APP_CFG_LIGHT_SECONDARY,
+        .speed = APP_CFG_LIGHT_SPEED,
         .seed = 0x2812U,
     };
 
-    brightness = 64U; /* About 25%. */
+    brightness = APP_CFG_LIGHT_BRIGHTNESS;
 
     prv_update_effect_time(bsp_time_ms());
     effect_elapsed_ms = 0U;

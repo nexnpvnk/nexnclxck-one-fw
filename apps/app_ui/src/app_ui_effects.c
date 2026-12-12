@@ -1,5 +1,6 @@
 #include "app_ui_effects.h"
 
+#include "app_config.h"
 #include "app_ui.h"
 
 #include <stddef.h>
@@ -54,7 +55,15 @@ const char* const app_ui_points_names[APP_UI_POINTS_COUNT] = {
 
 const char* const app_ui_exercise_names[APP_UI_EXERCISE_COUNT] = {"all", "single", "time"};
 
-static app_ui_effect_settings_t settings = {.effect = APP_UI_EFFECT_CROSSFADE};
+_Static_assert((unsigned)APP_CFG_DISPLAY_EFFECT < APP_UI_EFFECT_COUNT, "Unknown factory digit transition");
+_Static_assert((unsigned)APP_CFG_DISPLAY_POINTS < APP_UI_POINTS_COUNT, "Unknown factory separator effect");
+_Static_assert((unsigned)APP_CFG_EXERCISE_MODE < APP_UI_EXERCISE_COUNT, "Unknown factory cathode exercise");
+
+static app_ui_effect_settings_t settings = {
+    .effect = APP_CFG_DISPLAY_EFFECT,
+    .points = APP_CFG_DISPLAY_POINTS,
+    .exercise = APP_CFG_EXERCISE_MODE,
+};
 
 static struct {
     uint8_t previous[NIXIE_MAX_ELEMENTS];

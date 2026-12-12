@@ -8,3 +8,7 @@ add_subdirectory(app_light)
 add_subdirectory(app_display)
 add_subdirectory(app_ui)
 add_subdirectory(app_main)
+
+foreach(app IN ITEMS app_bme280 app_display app_hv app_input app_light app_main app_ui)
+    target_include_directories(${app} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/config")
+endforeach()

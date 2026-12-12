@@ -4,6 +4,7 @@
 
 #include "app_bme280.h"
 #include "app_cli.h"
+#include "app_config.h"
 #include "app_display.h"
 #include "app_hv.h"
 #include "app_input.h"
@@ -22,6 +23,26 @@
 #include "ulog_syslog.h"
 
 #define TAG "main"
+
+_Static_assert(
+    APP_CFG_SOUND_FREQUENCY_HZ >= BSP_BUZZER_FREQ_MIN_HZ && APP_CFG_SOUND_FREQUENCY_HZ <= BSP_BUZZER_FREQ_MAX_HZ,
+    "Application tones must fit the buzzer frequency range"
+);
+_Static_assert(
+    APP_CFG_SOUND_ENABLED <= 1U && APP_CFG_SOUND_VOLUME_PERCENT <= BSP_BUZZER_VOLUME_MAX_PERCENT,
+    "Invalid factory sound settings"
+);
+_Static_assert(
+    APP_CFG_SOUND_DURATION_MS > 0U &&
+        APP_CFG_SOUND_DURATION_MS <= APP_SOUND_MAX_DURATION_MS &&
+        APP_CFG_SOUND_LONG_MS > 0U &&
+        APP_CFG_SOUND_LONG_MS <= APP_SOUND_MAX_DURATION_MS &&
+        APP_CFG_SOUND_STARTUP_MS > 0U &&
+        APP_CFG_SOUND_STARTUP_MS <= APP_SOUND_MAX_DURATION_MS &&
+        APP_CFG_SOUND_RESET_MS > 0U &&
+        APP_CFG_SOUND_RESET_MS <= APP_SOUND_MAX_DURATION_MS,
+    "Application tones must fit the sound timer range"
+);
 
 static void prv_logger_prefix(ulog_event* event, char* buffer, size_t size) {
     static uint32_t message_id;
@@ -82,7 +103,14 @@ void app_main(void) {
         }
     }
     (void)app_input_init();
-    (void)bsp_buzzer_init();
+    if (bsp_buzzer_init() && bsp_buzzer_set_frequency(APP_CFG_SOUND_FREQUENCY_HZ)) {
+        const app_sound_settings_t defaults = {
+            .enabled = APP_CFG_SOUND_ENABLED,
+            .volume_percent = APP_CFG_SOUND_VOLUME_PERCENT,
+        };
+
+        (void)app_sound_set_settings(&defaults);
+    }
     (void)app_light_init(app_display_profile()->led_count);
     (void)app_hv_init();
 
@@ -96,7 +124,7 @@ void app_main(void) {
 
     (void)bsp_i2c_init();
     if (!app_ui_is_night()) {
-        (void)app_sound_beep(2800U, reset ? 500U : 100U);
+        (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, reset ? APP_CFG_SOUND_RESET_MS : APP_CFG_SOUND_STARTUP_MS);
     }
 
     while (1) {

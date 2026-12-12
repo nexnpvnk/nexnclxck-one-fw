@@ -2,6 +2,7 @@
 
 #include "app_bme280.h"
 #include "app_clock.h"
+#include "app_config.h"
 #include "app_display.h"
 #include "app_hv.h"
 #include "app_light.h"
@@ -14,22 +15,32 @@
 #include <stddef.h>
 #include <string.h>
 
-#define APP_UI_WAKE_MS              30000U
-#define APP_UI_MANUAL_MS            10000U
-#define APP_UI_SECONDS_PER_MINUTE   60U
+#define APP_UI_SECONDS_PER_MINUTE 60U
+#define APP_UI_CATHODE_POLL_MS    10U
 
-#define APP_UI_CATHODE_INTERVAL_MS  300000U
-#define APP_UI_CATHODE_POLL_MS      10U
-#define APP_UI_CATHODE_STEP_MS      250U
-
-#define APP_UI_MENU_TIMEOUT_MS      30000U
-#define APP_UI_MENU_REPEAT_DELAY_MS 400U
-#define APP_UI_MENU_FADE_FAST_MS    500U
-#define APP_UI_MENU_FADE_SLOW_MS    1500U
-#define APP_UI_MENU_ERROR_MS        800U
-
-#define APP_UI_BEEP_FREQ_HZ         2800U
-#define APP_UI_BEEP_DURATION_MS     35U
+/* Each half-cycle must leave room for the ramp and fit app_ui_fade_attenuation(). */
+_Static_assert(
+    APP_CFG_MENU_SELECT_FADE_MS / 2U > APP_UI_POLL_MS &&
+        APP_CFG_MENU_SELECT_FADE_MS <= 8000U &&
+        APP_CFG_MENU_ADJUST_FADE_MS / 2U > APP_UI_POLL_MS &&
+        APP_CFG_MENU_ADJUST_FADE_MS <= 8000U,
+    "Menu fade half-cycles must exceed the dark hold and fit the 4000 ms ramp limit"
+);
+_Static_assert(
+    APP_CFG_EXERCISE_STEP_MS >= APP_UI_CATHODE_POLL_MS && APP_CFG_EXERCISE_INTERVAL_MS > 0U,
+    "Cathode exercise needs a positive interval and at least one poll per step"
+);
+_Static_assert(
+    APP_CFG_REPEAT_DELAY_MS < APP_CFG_REPEAT_MEDIUM_AFTER_MS &&
+        APP_CFG_REPEAT_MEDIUM_AFTER_MS < APP_CFG_REPEAT_FAST_AFTER_MS,
+    "Button repeat thresholds must increase"
+);
+_Static_assert(
+    APP_CFG_REPEAT_SLOW_MS >= APP_CFG_REPEAT_MEDIUM_MS &&
+        APP_CFG_REPEAT_MEDIUM_MS >= APP_CFG_REPEAT_FAST_MS &&
+        APP_CFG_REPEAT_FAST_MS > 0U,
+    "Button repeat intervals must stay positive and cannot increase"
+);
 
 typedef enum {
     SCREEN_TIME = 0,
@@ -190,16 +201,40 @@ typedef struct {
 
 _Static_assert(sizeof(preferences_t) == 40U, "Settings must have a fixed layout without padding");
 _Static_assert(SETTING_NIGHT_ENABLED - SETTING_AUTO_TIME == SCREEN_COUNT, "One duration per screen");
+_Static_assert(
+    APP_CFG_AUTO_TIME_S <= 9999U &&
+        APP_CFG_AUTO_DATE_S <= 99U &&
+        APP_CFG_AUTO_TEMPERATURE_S <= 99U &&
+        APP_CFG_AUTO_HUMIDITY_S <= 99U &&
+        APP_CFG_AUTO_PRESSURE_S <= 99U,
+    "Factory screen durations must fit the menu fields"
+);
+_Static_assert(
+    APP_CFG_NIGHT_START_HHMM <= 2359U &&
+        APP_CFG_NIGHT_START_HHMM % 100U < 60U &&
+        APP_CFG_NIGHT_END_HHMM <= 2359U &&
+        APP_CFG_NIGHT_END_HHMM % 100U < 60U,
+    "Night boundaries must be valid decimal HHMM values"
+);
+_Static_assert(APP_CFG_NIGHT_ENABLED <= 1U && APP_CFG_NIGHT_AUTO_ENABLED <= 1U, "Night switches must be 0 or 1");
+_Static_assert(
+    APP_CFG_NIGHT_DISPLAY_PM <= NIXIE_BRIGHTNESS_MAX && APP_CFG_NIGHT_LIGHT_BRIGHTNESS <= UINT8_MAX,
+    "Night limits must fit the display and lighting scales"
+);
+_Static_assert(APP_CFG_RTC_TRIM_PPM >= -487 && APP_CFG_RTC_TRIM_PPM <= 488, "RTC trim outside the calibration range");
 
 static uint16_t options[SETTING_COUNT - SETTING_AUTO_TIME] = {
-    [SCREEN_TIME] = 120U,
-    [SCREEN_DATE] = 3U,
-    [SCREEN_TEMPERATURE] = 3U,
-    [SCREEN_HUMIDITY] = 3U,
-    [SCREEN_PRESSURE] = 3U,
-    [SETTING_NIGHT_START - SETTING_AUTO_TIME] = 2300U,
-    [SETTING_NIGHT_END - SETTING_AUTO_TIME] = 700U,
-    [SETTING_NIGHT_DISPLAY - SETTING_AUTO_TIME] = 150U,
+    [SCREEN_TIME] = APP_CFG_AUTO_TIME_S,
+    [SCREEN_DATE] = APP_CFG_AUTO_DATE_S,
+    [SCREEN_TEMPERATURE] = APP_CFG_AUTO_TEMPERATURE_S,
+    [SCREEN_HUMIDITY] = APP_CFG_AUTO_HUMIDITY_S,
+    [SCREEN_PRESSURE] = APP_CFG_AUTO_PRESSURE_S,
+    [SETTING_NIGHT_ENABLED - SETTING_AUTO_TIME] = APP_CFG_NIGHT_ENABLED,
+    [SETTING_NIGHT_START - SETTING_AUTO_TIME] = APP_CFG_NIGHT_START_HHMM,
+    [SETTING_NIGHT_END - SETTING_AUTO_TIME] = APP_CFG_NIGHT_END_HHMM,
+    [SETTING_NIGHT_DISPLAY - SETTING_AUTO_TIME] = APP_CFG_NIGHT_DISPLAY_PM,
+    [SETTING_NIGHT_LIGHT - SETTING_AUTO_TIME] = APP_CFG_NIGHT_LIGHT_BRIGHTNESS,
+    [SETTING_NIGHT_AUTO - SETTING_AUTO_TIME] = APP_CFG_NIGHT_AUTO_ENABLED,
 };
 
 static bool save_pending;
@@ -330,7 +365,7 @@ static void prv_restore(void) {
     const nixie_timing_t* timing = &app_display_profile()->timing;
     bool found = bsp_settings_read(&saved, sizeof(saved));
 
-    (void)app_clock_calibrate(found ? saved.ppm : 0);
+    (void)app_clock_calibrate(found ? saved.ppm : APP_CFG_RTC_TRIM_PPM);
     if (!found) {
         return;
     }
@@ -411,7 +446,7 @@ static void prv_schedule(const app_clock_datetime_t* time, uint32_t now) {
 
     night = options[SETTING_NIGHT_ENABLED - SETTING_AUTO_TIME] != 0U &&
             (start <= end ? hm >= start && hm < end : hm >= start || hm < end);
-    if (!night || (uint32_t)(now - wake_ms) >= APP_UI_WAKE_MS) {
+    if (!night || (uint32_t)(now - wake_ms) >= APP_CFG_NIGHT_WAKE_MS) {
         waking = false;
     }
     if (was_dim != (night && !waking)) {
@@ -1071,7 +1106,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
             menu.direction = 0;
         }
         if (!night) {
-            (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_DURATION_MS);
+            (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_SOUND_DURATION_MS);
         }
         return;
     }
@@ -1113,7 +1148,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
         }
     }
     if (!night) {
-        (void)app_sound_beep(APP_UI_BEEP_FREQ_HZ, APP_UI_BEEP_DURATION_MS * 4U);
+        (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_SOUND_LONG_MS);
     }
 }
 
@@ -1304,14 +1339,14 @@ static bool prv_run_cathode_exercise(uint32_t now) {
          manual ||
          pending_menu_keys != 0U ||
          screen != SCREEN_TIME ||
-         now - cathode_exercise.last_start_ms < APP_UI_CATHODE_INTERVAL_MS)) {
+         now - cathode_exercise.last_start_ms < APP_CFG_EXERCISE_INTERVAL_MS)) {
         return false;
     }
     if (!prv_cathode_exercise_ready()) {
         prv_defer_cathode_exercise(now);
         return false;
     }
-    if (step != 0U && now - cathode_exercise.step_started_ms < APP_UI_CATHODE_STEP_MS) {
+    if (step != 0U && now - cathode_exercise.step_started_ms < APP_CFG_EXERCISE_STEP_MS) {
         return true;
     }
     if (step == step_count) {
@@ -1384,7 +1419,7 @@ static void prv_show_menu(uint32_t now) {
     uint8_t anode;
 
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
-    if (menu.error && (uint32_t)(now - menu.error_ms) < APP_UI_MENU_ERROR_MS) {
+    if (menu.error && (uint32_t)(now - menu.error_ms) < APP_CFG_MENU_ERROR_MS) {
         prv_put_pair(frame.symbols, layout->digit_count - APP_UI_DIGITS_PER_PAIR, 0U);
         if (menu.group != MENU_LIGHT) {
             app_light_set_preview(NULL, 0U);
@@ -1440,7 +1475,7 @@ static void prv_show_menu(uint32_t now) {
             }
         }
     }
-    cycle_ms = menu.level == MENU_ADJUST_DIGIT ? APP_UI_MENU_FADE_FAST_MS : APP_UI_MENU_FADE_SLOW_MS;
+    cycle_ms = menu.level == MENU_ADJUST_DIGIT ? APP_CFG_MENU_ADJUST_FADE_MS : APP_CFG_MENU_SELECT_FADE_MS;
     half_ms = cycle_ms / 2U;
     phase = (uint32_t)(now - menu.focus_ms) % cycle_ms;
     distance_ms = phase < half_ms ? half_ms - phase : phase - half_ms;
@@ -1483,7 +1518,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
     sample = app_bme280_get(&readings) ? &readings : NULL;
     automatic =
         options[SCREEN_TIME] != 0U && (!night || (!waking && options[SETTING_NIGHT_AUTO - SETTING_AUTO_TIME] != 0U));
-    duration = manual ? APP_UI_MANUAL_MS : (uint32_t)options[screen] * 1000U;
+    duration = manual ? APP_CFG_MANUAL_SCREEN_MS : (uint32_t)options[screen] * 1000U;
     if (((manual || automatic) && (uint32_t)(now - screen_started_ms) >= duration) ||
         (!manual && !automatic && screen != SCREEN_TIME) ||
         !prv_screen_available(screen, date_valid, sample)) {
@@ -1586,15 +1621,20 @@ void app_ui_process(bool can_render) {
     if (menu.level != MENU_CLOSED) {
         if (menu.direction != 0) {
             uint32_t held_ms = now - menu.hold_ms;
-            uint32_t interval_ms = held_ms >= 2500U ? 20U : (held_ms >= 1200U ? 60U : 150U);
+            uint32_t interval_ms = APP_CFG_REPEAT_SLOW_MS;
 
+            if (held_ms >= APP_CFG_REPEAT_FAST_AFTER_MS) {
+                interval_ms = APP_CFG_REPEAT_FAST_MS;
+            } else if (held_ms >= APP_CFG_REPEAT_MEDIUM_AFTER_MS) {
+                interval_ms = APP_CFG_REPEAT_MEDIUM_MS;
+            }
             menu.activity_ms = now;
-            if (held_ms >= APP_UI_MENU_REPEAT_DELAY_MS && (uint32_t)(now - menu.last_step_ms) >= interval_ms) {
+            if (held_ms >= APP_CFG_REPEAT_DELAY_MS && (uint32_t)(now - menu.last_step_ms) >= interval_ms) {
                 prv_menu_step(menu.direction, now);
                 menu.last_step_ms = now;
             }
         }
-        if ((uint32_t)(now - menu.activity_ms) >= APP_UI_MENU_TIMEOUT_MS) {
+        if ((uint32_t)(now - menu.activity_ms) >= APP_CFG_MENU_TIMEOUT_MS) {
             prv_menu_close(now);
         }
     }

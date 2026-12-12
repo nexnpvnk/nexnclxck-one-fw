@@ -1,6 +1,7 @@
 
 #include "app_hv.h"
 
+#include "app_config.h"
 #include "bsp_hv.h"
 #include "bsp_time.h"
 
@@ -24,6 +25,10 @@
 #define HV_START_TIMEOUT_MS   20000U
 #define HV_RETRY_DELAY_MS     1000U
 
+_Static_assert(
+    APP_CFG_HV_TARGET_V >= APP_HV_MIN_VOLTAGE_V && APP_CFG_HV_TARGET_V <= APP_HV_MAX_VOLTAGE_V,
+    "The startup voltage must be within the regulator range"
+);
 _Static_assert(HV_CONTROL_RATE_HZ > 0U, "Control requires a nonzero ADC rate");
 _Static_assert(
     HV_CONTROL_RATE_HZ % 20U == 0U && HV_SETTLE_STEPS > 0U && HV_SETTLE_STEPS <= UINT16_MAX,
@@ -224,7 +229,7 @@ bool app_hv_init(void) {
 
     hv.state = APP_HV_OFF;
     hv.fault = APP_HV_FAULT_NONE;
-    hv.target_v = APP_HV_DEFAULT_VOLTAGE_V;
+    hv.target_v = APP_CFG_HV_TARGET_V;
 
     if (!bsp_hv_init(prv_on_sample, NULL)) {
         hv.state = APP_HV_FAULT;

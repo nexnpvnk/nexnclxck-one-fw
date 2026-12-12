@@ -1,0 +1,76 @@
+/**
+ * \file            app_config.h
+ * \brief           Factory settings and behavior shared by both clock editions
+ */
+
+#ifndef APP_CONFIG_H
+#define APP_CONFIG_H
+
+/* A valid Flash record overrides the following preferences at startup.
+ * The owning modules supply the effect enums and validate their ranges. */
+
+/* Nixie display. The menu also uses the factory level, so keep it visible (1..1000). */
+#define APP_CFG_DISPLAY_BRIGHTNESS_PM     1000U
+#define APP_CFG_DISPLAY_EFFECT            APP_UI_EFFECT_CROSSFADE
+#define APP_CFG_DISPLAY_POINTS            APP_UI_POINTS_RTC
+#define APP_CFG_EXERCISE_MODE             APP_UI_EXERCISE_ALL
+
+/* Automatic screens. Zero disables the cycle for time or skips an individual screen. */
+#define APP_CFG_AUTO_TIME_S               120U
+#define APP_CFG_AUTO_DATE_S               3U
+#define APP_CFG_AUTO_TEMPERATURE_S        3U
+#define APP_CFG_AUTO_HUMIDITY_S           3U
+#define APP_CFG_AUTO_PRESSURE_S           3U
+
+/* Night interval in decimal HHMM. Write 07:00 as 700U to avoid an octal literal. */
+#define APP_CFG_NIGHT_ENABLED             0U
+#define APP_CFG_NIGHT_START_HHMM          2300U
+#define APP_CFG_NIGHT_END_HHMM            700U
+#define APP_CFG_NIGHT_DISPLAY_PM          150U
+#define APP_CFG_NIGHT_LIGHT_BRIGHTNESS    0U
+#define APP_CFG_NIGHT_AUTO_ENABLED        0U
+
+/* Lighting. RGB channels, speed and brightness use 0..255. */
+#define APP_CFG_LIGHT_EFFECT              LEDFX_EFFECT_STATIC
+#define APP_CFG_LIGHT_PRIMARY             {255U, 80U, 8U}
+#define APP_CFG_LIGHT_SECONDARY           {0U, 32U, 255U}
+#define APP_CFG_LIGHT_SPEED               128U
+#define APP_CFG_LIGHT_BRIGHTNESS          64U
+
+/* Sound preferences and signed clock correction in ppm. */
+#define APP_CFG_SOUND_ENABLED             1U
+#define APP_CFG_SOUND_VOLUME_PERCENT      5U
+#define APP_CFG_RTC_TRIM_PPM              0
+
+/* Startup and behavior parameters below are never stored in Flash. */
+#define APP_CFG_HV_TARGET_V               180U
+#define APP_CFG_BME280_SAMPLE_INTERVAL_MS 250U
+#define APP_CFG_EXERCISE_INTERVAL_MS      300000U
+#define APP_CFG_EXERCISE_STEP_MS          250U
+
+/* Startup and button tones. */
+#define APP_CFG_SOUND_FREQUENCY_HZ        2800U
+#define APP_CFG_SOUND_DURATION_MS         35U
+#define APP_CFG_SOUND_LONG_MS             (4U * APP_CFG_SOUND_DURATION_MS)
+#define APP_CFG_SOUND_STARTUP_MS          100U
+#define APP_CFG_SOUND_RESET_MS            500U
+
+/* Input, manual viewing and menu timeouts. */
+#define APP_CFG_RESET_HOLD_MS             10000U
+#define APP_CFG_LONG_PRESS_MS             1000U
+#define APP_CFG_MANUAL_SCREEN_MS          10000U
+#define APP_CFG_NIGHT_WAKE_MS             30000U
+#define APP_CFG_MENU_TIMEOUT_MS           30000U
+#define APP_CFG_MENU_ERROR_MS             800U
+#define APP_CFG_MENU_SELECT_FADE_MS       1500U
+#define APP_CFG_MENU_ADJUST_FADE_MS       500U
+
+/* Arrow key repeat and acceleration while editing a value. */
+#define APP_CFG_REPEAT_DELAY_MS           400U
+#define APP_CFG_REPEAT_MEDIUM_AFTER_MS    1200U
+#define APP_CFG_REPEAT_FAST_AFTER_MS      2500U
+#define APP_CFG_REPEAT_SLOW_MS            150U
+#define APP_CFG_REPEAT_MEDIUM_MS          60U
+#define APP_CFG_REPEAT_FAST_MS            20U
+
+#endif /* APP_CONFIG_H */

@@ -1,11 +1,11 @@
 #include "app_bme280.h"
+#include "app_config.h"
 #include "bme280_port.h"
 #include "bsp_i2c.h"
 #include "bsp_time.h"
 
 #include <stddef.h>
 
-#define BME280_SAMPLE_INTERVAL_MS    250U
 #define BME280_RETRY_INTERVAL_MS     1000U
 #define BME280_BUS_RETRY_INTERVAL_MS 50U
 #define BME280_FAILURE_LIMIT         3U
@@ -159,7 +159,7 @@ void app_bme280_process(void) {
         failures = 0U;
     }
 
-    poll_interval_ms = initialized ? BME280_SAMPLE_INTERVAL_MS : BME280_RETRY_INTERVAL_MS;
+    poll_interval_ms = initialized ? APP_CFG_BME280_SAMPLE_INTERVAL_MS : BME280_RETRY_INTERVAL_MS;
 }
 
 bool app_bme280_get(app_bme280_readings_t* out) {

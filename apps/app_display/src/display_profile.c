@@ -1,5 +1,12 @@
 #include "display_profile.h"
 
+#include "app_config.h"
+
+_Static_assert(
+    APP_CFG_DISPLAY_BRIGHTNESS_PM > 0U && APP_CFG_DISPLAY_BRIGHTNESS_PM <= NIXIE_BRIGHTNESS_MAX,
+    "The factory brightness must keep the menu visible"
+);
+
 /* EDIT THIS FILE to describe the actual upper board. All channel numbers refer
  * to ANODE_n/CATHODE_n in .ioc, NOT to GPIO bits or tube package pin numbers.
  * UNASSIGNED is deliberately invalid: do not replace it with guessed wiring. */
@@ -118,7 +125,7 @@ const app_display_profile_t display_default_profile = {
             .refresh_rate_hz = 120U,
             .blanking_time_us = 600U,
         },
-    .brightness_pm = NIXIE_BRIGHTNESS_MAX,
+    .brightness_pm = APP_CFG_DISPLAY_BRIGHTNESS_PM,
     /* PWM ceilings per ANODE_n, 0..1000; A2 controls all four separator points.
      * All elements sharing an anode have the same PWM brightness.
      * Entries for unused/unavailable anodes have no effect. */

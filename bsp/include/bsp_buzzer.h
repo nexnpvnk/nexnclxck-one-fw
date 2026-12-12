@@ -8,12 +8,10 @@
 extern "C" {
 #endif
 
-#define BSP_BUZZER_FREQ_MIN_HZ            100U
-#define BSP_BUZZER_FREQ_MAX_HZ            10000U
-#define BSP_BUZZER_FREQ_DEFAULT_HZ        2800U
+#define BSP_BUZZER_FREQ_MIN_HZ        100U
+#define BSP_BUZZER_FREQ_MAX_HZ        10000U
 
-#define BSP_BUZZER_VOLUME_MAX_PERCENT     100U
-#define BSP_BUZZER_VOLUME_DEFAULT_PERCENT 10U
+#define BSP_BUZZER_VOLUME_MAX_PERCENT 100U
 
 typedef struct {
     uint32_t frequency_hz;
@@ -22,7 +20,7 @@ typedef struct {
 } bsp_buzzer_status_t;
 
 /* Call once after bsp_board_init().
- * PWM starts silent (PA6 low). */
+ * PWM starts at the board timer rate with zero volume and PA6 low. */
 bool bsp_buzzer_init(void);
 
 /* Foreground-only.

@@ -7,14 +7,14 @@
 
 _Static_assert(
     BSP_BUZZER_FREQ_MIN_HZ > 0U &&
-        BSP_BUZZER_FREQ_MIN_HZ <= BSP_BUZZER_FREQ_DEFAULT_HZ &&
-        BSP_BUZZER_FREQ_DEFAULT_HZ <= BSP_BUZZER_FREQ_MAX_HZ,
-    "The default buzzer frequency must be within its supported range"
+        BSP_BUZZER_FREQ_MIN_HZ <= BSP_BOARD_BUZZER_INITIAL_RATE_HZ &&
+        BSP_BOARD_BUZZER_INITIAL_RATE_HZ <= BSP_BUZZER_FREQ_MAX_HZ,
+    "The board buzzer frequency must be within its supported range"
 );
 static bool initialized;
 static bool enabled;
-static uint32_t frequency_hz = BSP_BUZZER_FREQ_DEFAULT_HZ;
-static uint8_t volume_percent = BSP_BUZZER_VOLUME_DEFAULT_PERCENT;
+static uint32_t frequency_hz;
+static uint8_t volume_percent;
 
 /**
  * \brief           Calculate the TIM16 counter rate from the active clock configuration
@@ -78,7 +78,8 @@ bool bsp_buzzer_init(void) {
         return true;
     }
 
-    if (!prv_configure_frequency(BSP_BUZZER_FREQ_DEFAULT_HZ)) {
+    /* Board initialization has already loaded the silent TIM16 period. */
+    if ((RCC->APB2ENR & RCC_APB2ENR_TIM16EN) == 0U) {
         return false;
     }
 
@@ -94,8 +95,8 @@ bool bsp_buzzer_init(void) {
     TIM16->BDTR |= TIM_BDTR_MOE;
     TIM16->CR1 |= TIM_CR1_CEN;
 
-    frequency_hz = BSP_BUZZER_FREQ_DEFAULT_HZ;
-    volume_percent = BSP_BUZZER_VOLUME_DEFAULT_PERCENT;
+    frequency_hz = BSP_BOARD_BUZZER_INITIAL_RATE_HZ;
+    volume_percent = 0U;
     enabled = false;
     initialized = true;
 

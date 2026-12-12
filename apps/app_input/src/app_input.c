@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "app_config.h"
 #include "app_ui.h"
 
 #include "bsp_board.h"
@@ -10,8 +11,9 @@
 
 #include "lwbtn/lwbtn.h"
 
-#define APP_INPUT_PERIOD_MS     5U
-#define APP_INPUT_LONG_PRESS_MS 1000U
+#define APP_INPUT_PERIOD_MS 5U
+
+_Static_assert(APP_CFG_RESET_HOLD_MS > 0U && APP_CFG_LONG_PRESS_MS > 0U, "Button holds need a positive duration");
 
 static lwbtn_btn_t buttons[BSP_BUTTON_COUNT];
 static bool long_press_reported[BSP_BUTTON_COUNT];
@@ -49,14 +51,14 @@ static uint8_t prv_button_get_state(lwbtn_t* group, lwbtn_btn_t* button) {
 
 /**
  * \brief           Check Fn once at power-up, before enabling the converter
- * \return          True for a continuous ten-second hold
+ * \return          True for a continuous hold of at least `APP_CFG_RESET_HOLD_MS`
  */
 bool app_input_reset_requested(void) {
     uint32_t start = bsp_time_ms();
 
     if (bsp_board_take_power_on()) {
         while ((bsp_buttons_get_pressed_mask() & (1U << BSP_BUTTON_LIGHT)) != 0U) {
-            if ((uint32_t)(bsp_time_ms() - start) >= 10000U) {
+            if ((uint32_t)(bsp_time_ms() - start) >= APP_CFG_RESET_HOLD_MS) {
                 consume_fn = true;
                 return true;
             }
@@ -72,7 +74,7 @@ bool app_input_reset_requested(void) {
  * \param[in]       idx: Valid index into the `buttons` array.
  */
 static void prv_report_long_press(size_t idx) {
-    if (!long_press_reported[idx] && lwbtn_is_btn_pressed_at_least(&buttons[idx], APP_INPUT_LONG_PRESS_MS)) {
+    if (!long_press_reported[idx] && lwbtn_is_btn_pressed_at_least(&buttons[idx], APP_CFG_LONG_PRESS_MS)) {
         long_press_reported[idx] = true;
         app_ui_handle_input(ui_keys[idx], APP_UI_EVENT_LONG_PRESS);
     }

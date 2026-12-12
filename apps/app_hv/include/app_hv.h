@@ -8,9 +8,8 @@
 extern "C" {
 #endif
 
-#define APP_HV_MIN_VOLTAGE_V     170U
-#define APP_HV_MAX_VOLTAGE_V     220U
-#define APP_HV_DEFAULT_VOLTAGE_V 180U
+#define APP_HV_MIN_VOLTAGE_V 170U
+#define APP_HV_MAX_VOLTAGE_V 220U
 
 typedef enum {
     APP_HV_OFF = 0,
