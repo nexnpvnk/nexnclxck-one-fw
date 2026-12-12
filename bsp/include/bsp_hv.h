@@ -55,7 +55,7 @@ bool bsp_hv_set_frequency(uint32_t frequency_hz);
 
 bool bsp_hv_get_status(bsp_hv_status_t* status);
 
-bsp_hv_fault_t bsp_hv_process(void);
+bsp_hv_fault_t bsp_hv_get_fault(void);
 void bsp_hv_shutdown(void);
 
 /* Platform dispatch for ADC1_COMP_IRQHandler; not an application callback. */

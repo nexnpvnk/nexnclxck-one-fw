@@ -13,23 +13,22 @@
  * Constant PI: Kp = 80 permille/V, Ki = 1250 permille/(V*s).
  * Gains were measured on the board; there is no gain scheduling or slew limit.
  */
-#define HV_CONTROL_RATE_HZ     BSP_HV_SAMPLE_RATE_HZ
-#define HV_FILTER_SHIFT        1U
+#define HV_CONTROL_RATE_HZ    BSP_HV_SAMPLE_RATE_HZ
+#define HV_FILTER_SHIFT       1U
 
-#define HV_KP_Q16              524288L
-#define HV_KI_Q16              (8192000L / (int32_t)HV_CONTROL_RATE_HZ)
+#define HV_KP_Q16             524288L
+#define HV_KI_Q16             (8192000L / (int32_t)HV_CONTROL_RATE_HZ)
 
-#define HV_REGULATION_BAND_MV  3000U
-#define HV_SETTLE_STEPS        (HV_CONTROL_RATE_HZ / 20U) /* 50 ms within the band. */
-#define HV_START_TIMEOUT_STEPS (20U * HV_CONTROL_RATE_HZ)
-#define HV_RETRY_DELAY_MS      1000U
+#define HV_REGULATION_BAND_MV 3000U
+#define HV_SETTLE_STEPS       (HV_CONTROL_RATE_HZ / 20U) /* 50 ms within the band. */
+#define HV_START_TIMEOUT_MS   20000U
+#define HV_RETRY_DELAY_MS     1000U
 
 _Static_assert(HV_CONTROL_RATE_HZ > 0U, "Control requires a nonzero ADC rate");
 _Static_assert(
     HV_CONTROL_RATE_HZ % 20U == 0U && HV_SETTLE_STEPS > 0U && HV_SETTLE_STEPS <= UINT16_MAX,
     "The 50 ms settling interval must be exact and fit its 16-bit counter"
 );
-_Static_assert(HV_START_TIMEOUT_STEPS <= UINT16_MAX, "The startup timeout must fit its 16-bit counter");
 _Static_assert(HV_KI_Q16 > 0L, "The selected control rate must retain a nonzero integral gain");
 _Static_assert(
     ((uint64_t)APP_HV_MAX_VOLTAGE_V * 10U + 1U) * HV_KP_Q16 + 1000U * 65536U <= INT32_MAX,
@@ -48,17 +47,18 @@ static struct {
     volatile uint32_t filtered_mv;
 
     uint32_t active_goal_mv;
+    uint32_t start_ms;
 
     int32_t integral_q16;
 
     uint16_t duty_limit_pm;
-    uint16_t start_steps;
     uint16_t settle_steps;
 
     volatile uint32_t last_attempt_ms;
     bool requested_enabled;
     bool initialized;
     volatile bool have_sample;
+    volatile bool display_ready;
 } hv;
 
 static void prv_trip(app_hv_fault_t reason) {
@@ -68,6 +68,7 @@ static void prv_trip(app_hv_fault_t reason) {
     }
 
     hv.state = APP_HV_FAULT;
+    hv.display_ready = false;
     (void)bsp_hv_set_enabled(false);
 
     hv.integral_q16 = 0;
@@ -80,23 +81,9 @@ static void prv_control_step(void) {
      * Negative error reduces P immediately and unwinds I without a restart at zero. */
     if (goal_mv != hv.active_goal_mv) {
         hv.active_goal_mv = goal_mv;
-        hv.start_steps = 0U;
+        hv.start_ms = bsp_time_ms();
         hv.settle_steps = 0U;
         hv.state = APP_HV_STARTING;
-    }
-
-    /*
-     * Allow 20 seconds to acquire or regain regulation.
-     */
-    if (hv.state == APP_HV_STARTING) {
-        if (hv.start_steps < HV_START_TIMEOUT_STEPS) {
-            hv.start_steps++;
-        }
-
-        if (hv.start_steps >= HV_START_TIMEOUT_STEPS && hv.filtered_mv + 10000U < goal_mv) {
-            prv_trip(APP_HV_FAULT_NO_REGULATION);
-            return;
-        }
     }
 
     /*
@@ -146,14 +133,14 @@ static void prv_control_step(void) {
         if (hv.state == APP_HV_STARTING) {
             if (++hv.settle_steps >= HV_SETTLE_STEPS) {
                 hv.state = APP_HV_RUNNING;
-                hv.start_steps = 0U;
+                hv.display_ready = true;
             }
         }
     } else {
         hv.settle_steps = 0U;
         if (hv.state == APP_HV_RUNNING) {
             hv.state = APP_HV_STARTING;
-            hv.start_steps = 0U;
+            hv.start_ms = bsp_time_ms();
         }
     }
 }
@@ -181,12 +168,16 @@ static void prv_on_sample(uint32_t voltage_mv, bsp_hv_fault_t fault, bool valid,
         return;
     }
 
-    if (!valid) {
+    if (valid) {
+        prv_control_step();
+    } else {
         hv.settle_steps = 0U;
-        return;
     }
 
-    prv_control_step();
+    /* Allow the last sample to qualify. Invalid samples cannot extend the deadline. */
+    if (hv.state == APP_HV_STARTING && (uint32_t)(bsp_time_ms() - hv.start_ms) >= HV_START_TIMEOUT_MS) {
+        prv_trip(APP_HV_FAULT_NO_REGULATION);
+    }
 }
 
 /* Foreground only. OFF/FAULT keeps ADC control inactive until all PI state is ready. */
@@ -215,7 +206,7 @@ static bool prv_start(void) {
     }
 
     hv.integral_q16 = 0;
-    hv.start_steps = 0U;
+    hv.start_ms = bsp_time_ms();
     hv.settle_steps = 0U;
 
     hv.active_goal_mv = (uint32_t)hv.target_v * 1000U;
@@ -258,30 +249,40 @@ bool app_hv_init(void) {
     return true;
 }
 
-void app_hv_process(void) {
+/**
+ * \brief           Handle BSP faults and pending starts in the foreground
+ * \return          Display permission earned by reaching RUNNING since the last stop or trip
+ */
+bool app_hv_process(void) {
+    bsp_hv_fault_t fault;
+    uint32_t now;
+
     if (!hv.initialized) {
-        return;
+        return false;
     }
 
-    bsp_hv_fault_t fault = bsp_hv_process();
+    fault = bsp_hv_get_fault();
     if (fault != BSP_HV_FAULT_NONE && hv.state != APP_HV_FAULT) {
         prv_trip(APP_HV_FAULT_BSP);
     }
 
-    if (!hv.requested_enabled || !hv.have_sample || (hv.state != APP_HV_OFF && hv.state != APP_HV_FAULT)) {
-        return;
+    if (hv.state == APP_HV_STARTING || hv.state == APP_HV_RUNNING) {
+        return hv.display_ready;
     }
 
     /* Never automatically undo an explicit shutdown or retry failed setup. */
-    if (fault != BSP_HV_FAULT_NONE && fault != BSP_HV_FAULT_OVERVOLTAGE && fault != BSP_HV_FAULT_TIMEOUT) {
-        return;
+    if (!hv.requested_enabled ||
+        !hv.have_sample ||
+        (fault != BSP_HV_FAULT_NONE && fault != BSP_HV_FAULT_OVERVOLTAGE && fault != BSP_HV_FAULT_TIMEOUT)) {
+        return false;
     }
 
-    uint32_t now = bsp_time_ms();
+    now = bsp_time_ms();
     if ((uint32_t)(now - hv.last_attempt_ms) >= HV_RETRY_DELAY_MS) {
         hv.last_attempt_ms = now;
         (void)prv_start(); /* BSP checks fresh ADC, OVP and PWM readiness. */
     }
+    return false;
 }
 
 bool app_hv_set_voltage(uint16_t voltage_v) {
@@ -307,6 +308,7 @@ bool app_hv_set_enabled(bool enabled) {
         if (hv.state != APP_HV_FAULT) {
             hv.state = APP_HV_OFF;
         }
+        hv.display_ready = false;
 
         (void)bsp_hv_set_enabled(false);
 

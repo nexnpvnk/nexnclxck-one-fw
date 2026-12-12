@@ -362,16 +362,31 @@ bool bsp_hv_get_status(bsp_hv_status_t* status) {
     return true;
 }
 
-bsp_hv_fault_t bsp_hv_process(void) {
-    if (hv.initialized && hv.enabled) {
-        /* Read the sample timestamp before time, so an ADC IRQ cannot make
-         * the subtraction wrap by publishing a newer timestamp in between. */
-        uint32_t last_sample_ms = hv.last_sample_ms;
-        uint32_t now = bsp_time_ms();
-        if ((uint32_t)(now - last_sample_ms) > BSP_HV_ADC_TIMEOUT_MS && last_sample_ms == hv.last_sample_ms) {
-            prv_trip(BSP_HV_FAULT_TIMEOUT);
-        }
+/**
+ * \brief           Stop PWM on stale feedback even during a blocking foreground call
+ * \param[in]       now_ms: Current SysTick time, unchanged until this handler returns
+ */
+void bsp_hv_tick(uint32_t now_ms) {
+    uint32_t primask;
+
+    if (!hv.enabled || (uint32_t)(now_ms - hv.last_sample_ms) <= BSP_HV_ADC_TIMEOUT_MS) {
+        return;
     }
+
+    /* ADC has higher priority. Serialize the final check and shutdown with EOC. */
+    primask = __get_PRIMASK();
+    __disable_irq();
+    if (hv.enabled && (uint32_t)(now_ms - hv.last_sample_ms) > BSP_HV_ADC_TIMEOUT_MS) {
+        prv_trip(BSP_HV_FAULT_TIMEOUT);
+    }
+    __set_PRIMASK(primask);
+}
+
+/**
+ * \brief           Read the latched fault without collecting PWM telemetry
+ * \return          Current BSP fault or \ref BSP_HV_FAULT_NONE
+ */
+bsp_hv_fault_t bsp_hv_get_fault(void) {
     return hv.fault;
 }
 
