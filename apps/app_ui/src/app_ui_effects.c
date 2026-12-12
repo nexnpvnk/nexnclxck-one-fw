@@ -36,8 +36,6 @@ const char* const app_ui_effect_names[APP_UI_EFFECT_COUNT] = {
     "evaporate",
     "blackout",
     "glitch",
-    "random",
-    "cycle",
 };
 
 const char* const app_ui_points_names[APP_UI_POINTS_COUNT] = {
@@ -66,7 +64,6 @@ static struct {
     uint8_t order[APP_DISPLAY_MAX_DIGITS];
     uint8_t view;
     uint8_t mode;
-    uint8_t cycle;
     bool keep_separators;
     bool ready;
 } transition;
@@ -492,19 +489,13 @@ nixie_status_t app_ui_effect_present(const app_display_frame_t* target, uint8_t 
             changed = target->symbols[element] != transition.previous[element];
         }
         if (changed) {
-            uint32_t sample;
             uint8_t mode = settings.effect;
 
-            prv_shuffle(layout->digit_count, now);
-            sample = transition.random >> SHUFFLE_SAMPLE_SHIFT;
-            if (mode == APP_UI_EFFECT_RANDOM || mode == APP_UI_EFFECT_CYCLE) {
-                uint32_t index = mode == APP_UI_EFFECT_RANDOM ? sample : transition.cycle++;
-
-                mode = (uint8_t)(APP_UI_EFFECT_FADE + index % (APP_UI_EFFECT_GLITCH - APP_UI_EFFECT_FADE + 1U));
-            } else if (mode == APP_UI_EFFECT_GLITCH && sample % GLITCH_CHANCE_DIVISOR != 0U) {
-                mode = APP_UI_EFFECT_NORMAL;
+            if (mode == APP_UI_EFFECT_EVAPORATE || mode == APP_UI_EFFECT_GLITCH) {
+                prv_shuffle(layout->digit_count, now);
             }
-            if (mode != APP_UI_EFFECT_NORMAL) {
+            if (mode != APP_UI_EFFECT_GLITCH ||
+                (transition.random >> SHUFFLE_SAMPLE_SHIFT) % GLITCH_CHANCE_DIVISOR == 0U) {
                 memcpy(transition.from, transition.previous, sizeof(transition.from));
                 transition.mode = mode;
                 transition.keep_separators =
