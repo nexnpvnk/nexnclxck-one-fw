@@ -76,7 +76,7 @@
 #define WSH_SHELL_AUTOCOMPLETE                1
 #define WSH_SHELL_AUTOCOMPLETE_PAD_LEN        32
 #define WSH_SHELL_AUTOCOMPLETE_PAD_SYM        '.'
-#define WSH_SHELL_AUTOCOMPLETE_MAX_CANDIDATES 8
+#define WSH_SHELL_AUTOCOMPLETE_MAX_CANDIDATES 16
 
 /*
  * ─────────────────────────────────────────────
@@ -122,10 +122,11 @@
 
 /*
  * ─────────────────────────────────────────────
- * Enum option type (closed-set string values with autocomplete)
+ * Option types
  * ─────────────────────────────────────────────
  */
-#define WSH_SHELL_ENUM_VALUE_MAX_LEN 16 /* max length of a single enum value string */
+#define WSH_SHELL_OPTION_FLOAT_ENABLE 0  /* Keep strtof out of the firmware. */
+#define WSH_SHELL_ENUM_VALUE_MAX_LEN  16 /* max length of a single enum value string */
 
 /*
  * ─────────────────────────────────────────────
@@ -191,8 +192,8 @@ typedef enum { WSH_SHELL_CMD_GROUP_LIST } WSH_SHELL_CMD_GROUP_t;
 #define WSH_SHELL_LOGIN_LEN             16  // Max user name length
 #define WSH_SHELL_SALT_LEN              16  // Max salt length
 #define WSH_SHELL_PASS_LEN              16  // Max password length
-#define WSH_SHELL_SALT_PASS_HASH_LEN    64  // Password + salt hash length
-#define WSH_SHELL_INTR_BUFF_LEN         256 // Interactive input buffer (Includes kv commands with 128-byte values)
+#define WSH_SHELL_SALT_PASS_HASH_LEN    8   /* Hex digits in the built-in Jenkins hash */
+#define WSH_SHELL_INTR_BUFF_LEN         128 /* Input line including the terminating NUL */
 #define WSH_SHELL_ESC_BUFF_LEN          8   // Escape sequence buffer
 
 /*
@@ -254,15 +255,6 @@ typedef enum { WSH_SHELL_CMD_GROUP_LIST } WSH_SHELL_CMD_GROUP_t;
 
 #ifndef WSH_SHELL_STRTOL
 #define WSH_SHELL_STRTOL(pS, pE, radix) strtol((pS), (pE), (radix))
-#endif
-
-#ifndef WSH_SHELL_STRTOF
-/*
- * Float CLI options are intentionally unsupported in this firmware.
- * Prevent wsh-shell from pulling strtof() and the newlib floating-point
- * conversion stack into the image.
- */
-#define WSH_SHELL_STRTOF(pN, pE) ((void)(pN), (void)(pE), 0.0f)
 #endif
 
 #ifndef WSH_SHELL_SNPRINTF
