@@ -123,6 +123,16 @@ nixie_status_t nixie_compile(
     nixie_plan_t* plan,
     nixie_issue_t* issue
 );
+/* Same frame checks as nixie_compile. The caller must first validate this exact
+ * board and caps with nixie_validate_board and keep all referenced data immutable. */
+nixie_status_t nixie_compile_validated(
+    const nixie_board_t* board,
+    const nixie_timing_t* timing,
+    const nixie_frame_t* frame,
+    const nixie_caps_t* caps,
+    nixie_plan_t* plan,
+    nixie_issue_t* issue
+);
 /* On success, optionally return the mask of anodes in the validated plan. */
 nixie_status_t nixie_validate_plan(const nixie_plan_t* plan, const nixie_caps_t* caps, uint16_t* used_anodes);
 const char* nixie_status_name(nixie_status_t status);

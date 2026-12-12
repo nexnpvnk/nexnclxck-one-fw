@@ -31,13 +31,12 @@ static nixie_status_t prv_compile_configuration(
     bool use_profile_output
 ) {
     const app_display_profile_t* profile = &display_default_profile;
+    const nixie_caps_t* caps = bsp_nixie_caps();
     const nixie_timing_t* timing = use_profile_output ? &profile->timing : &candidate->timing;
     nixie_frame_t frame;
     const uint32_t gain_scale = (uint32_t)UINT8_MAX * UINT8_MAX;
 
-    if (profile->board.element_count == 0U ||
-        profile->board.element_count > NIXIE_MAX_ELEMENTS ||
-        ((uint32_t)content->blink_elements >> profile->board.element_count) != 0U) {
+    if (((uint32_t)content->blink_elements >> profile->board.element_count) != 0U) {
         last_issue = (nixie_issue_t){NIXIE_INVALID_ARGUMENT, UINT8_MAX};
         return last_issue.status;
     }
@@ -50,15 +49,21 @@ static nixie_status_t prv_compile_configuration(
     frame.blend_symbols = content->blend != 0U ? content->blend_symbols : NULL;
     frame.brightness_pm = use_profile_output ? profile->brightness_pm : candidate->brightness_pm;
     frame.dot_elements = content->dot_elements;
-    for (uint8_t idx = 0U; idx < NIXIE_MAX_ANODES; ++idx) {
+    for (uint8_t idx = 0U; idx < caps->anode_count; ++idx) {
         uint32_t attenuation = content->attenuation[idx];
+        uint32_t gain;
+
+        if (attenuation == 0U) {
+            frame.anode_brightness_pm[idx] = profile->anode_brightness_pm[idx];
+            continue;
+        }
         /* Ease away from full brightness while preserving exact blanking. */
-        uint32_t gain = gain_scale - attenuation * attenuation;
+        gain = gain_scale - attenuation * attenuation;
 
         frame.anode_brightness_pm[idx] =
             (uint16_t)(((uint32_t)profile->anode_brightness_pm[idx] * gain + gain_scale / 2U) / gain_scale);
     }
-    return nixie_compile(&profile->board, timing, &frame, bsp_nixie_caps(), &scratch_plan, &last_issue);
+    return nixie_compile_validated(&profile->board, timing, &frame, caps, &scratch_plan, &last_issue);
 }
 
 /**
@@ -90,7 +95,17 @@ static nixie_status_t prv_publish_configuration(
     return result;
 }
 
+/**
+ * \brief           Validate the fixed panel and publish a blank initial frame
+ * \return          True when the display is ready to accept logical frames
+ */
 bool app_display_init(void) {
+    const display_parameters_t defaults = {
+        .timing = display_default_profile.timing,
+        .brightness_pm = display_default_profile.brightness_pm,
+    };
+    app_display_frame_t blank = {.element_count = display_default_profile.board.element_count};
+
     if (initialized) {
         return true;
     }
@@ -98,11 +113,10 @@ bool app_display_init(void) {
         last_issue = (nixie_issue_t){NIXIE_NOT_READY, UINT8_MAX};
         return false;
     }
-    const display_parameters_t defaults = {
-        .timing = display_default_profile.timing,
-        .brightness_pm = display_default_profile.brightness_pm,
-    };
-    app_display_frame_t blank = {.element_count = display_default_profile.board.element_count};
+    /* The board descriptors and carrier capabilities never change after startup. */
+    if (nixie_validate_board(&display_default_profile.board, bsp_nixie_caps(), &last_issue) != NIXIE_OK) {
+        return false;
+    }
     memset(blank.symbols, NIXIE_SYMBOL_BLANK, sizeof(blank.symbols));
     if (prv_publish_configuration(&defaults, &blank) != NIXIE_OK) {
         return false;

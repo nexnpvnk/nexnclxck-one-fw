@@ -165,25 +165,50 @@ nixie_status_t nixie_compile(
     nixie_plan_t* plan,
     nixie_issue_t* issue
 ) {
-    if (timing == NULL ||
+    nixie_status_t result = nixie_validate_board(board, caps, issue);
+
+    if (result != NIXIE_OK) {
+        return result;
+    }
+    return nixie_compile_validated(board, timing, frame, caps, plan, issue);
+}
+
+/**
+ * \brief           Compile dynamic frame data for an immutable, previously validated board
+ * \param[in]       board: Board accepted by \ref nixie_validate_board
+ * \param[in]       timing: Full scan frequency and blanking interval
+ * \param[in]       frame: Logical symbols, dots and brightness
+ * \param[in]       caps: Same carrier limits used for board validation
+ * \param[out]      plan: Generated scan plan, usable only after success
+ * \param[out]      issue: Optional details for a rejected frame
+ * \return          \ref NIXIE_OK or the reason the frame cannot be compiled
+ */
+nixie_status_t nixie_compile_validated(
+    const nixie_board_t* board,
+    const nixie_timing_t* timing,
+    const nixie_frame_t* frame,
+    const nixie_caps_t* caps,
+    nixie_plan_t* plan,
+    nixie_issue_t* issue
+) {
+    uint8_t anode_slots[NIXIE_MAX_ANODES] = {0U};
+
+    if (board == NULL ||
+        caps == NULL ||
+        timing == NULL ||
         frame == NULL ||
         frame->symbols == NULL ||
         plan == NULL ||
         frame->brightness_pm > NIXIE_BRIGHTNESS_MAX) {
         return prv_report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
     }
-    nixie_status_t result = nixie_validate_board(board, caps, issue);
-    if (result != NIXIE_OK) {
-        return result;
-    }
     if (((uint32_t)frame->dot_elements >> board->element_count) != 0U) {
         return prv_report(issue, NIXIE_INVALID_ARGUMENT, UINT8_MAX);
     }
     plan->timing = *timing;
     plan->slot_count = 0U;
-    /* Each entry is one-based. Zero means the anode has no slot yet. */
-    uint8_t anode_slots[NIXIE_MAX_ANODES] = {0U};
-    /* Reserve anodes and combine their selected cathodes in one board pass.
+    /* Slot numbers are one-based. Zero means the anode has no slot yet.
+     * Reserve anodes and combine their selected cathodes in one board pass.
      * Dark elements still reserve the slot, preserving the scan period. */
     for (uint8_t element_idx = 0U; element_idx < board->element_count; ++element_idx) {
         const nixie_element_t* element = &board->elements[element_idx];
