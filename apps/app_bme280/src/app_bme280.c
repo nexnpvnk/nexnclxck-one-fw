@@ -23,12 +23,14 @@ static bme280_port_t port;
 static app_bme280_readings_t latest;
 static bool valid;
 
-static uint32_t measurement_delay_us;
-static uint32_t last_start;
+static uint32_t measurement_delay_ms;
+static uint32_t last_start_ms;
+static uint32_t last_poll_ms;
 static uint32_t poll_interval_ms;
 
 static uint8_t failures;
 static bool initialized;
+static bool measuring;
 
 /* Return a retry interval for temporary transport unavailability.
  * Zero means the result is not a shared-bus deferral. */
@@ -48,6 +50,9 @@ static uint32_t prv_defer_interval_ms(ui2c_status_t status) {
 }
 
 static int8_t prv_init_sensor(void) {
+    uint32_t delay_us;
+    int8_t result;
+
     port = (bme280_port_t){
         .bus = bsp_i2c_bus(),
         .address = BME280_I2C_ADDR_PRIM,
@@ -56,7 +61,7 @@ static int8_t prv_init_sensor(void) {
 
     bme280_port_bind(&sensor, &port);
 
-    int8_t result = bme280_init(&sensor);
+    result = bme280_init(&sensor);
 
     /* Try the secondary address only if the primary
      * address is absent or does not contain a BME280. */
@@ -70,10 +75,12 @@ static int8_t prv_init_sensor(void) {
     }
 
     if (result == BME280_OK) {
-        result = bme280_cal_meas_delay(&measurement_delay_us, &settings);
+        result = bme280_cal_meas_delay(&delay_us, &settings);
     }
 
     if (result == BME280_OK) {
+        /* Round up and cover the unknown phase of the millisecond tick. */
+        measurement_delay_ms = delay_us / 1000U + (delay_us % 1000U != 0U) + 1U;
         initialized = true;
         failures = 0U;
     }
@@ -81,54 +88,44 @@ static int8_t prv_init_sensor(void) {
     return result;
 }
 
-static int8_t prv_read_sample(struct bme280_data* data) {
-    int8_t result = bme280_set_sensor_mode(BME280_POWERMODE_FORCED, &sensor);
-
-    if (result != BME280_OK) {
-        return result;
-    }
-
-    sensor.delay_us(measurement_delay_us, sensor.intf_ptr);
-
-    return bme280_get_sensor_data(BME280_ALL, data, &sensor);
-}
-
+/**
+ * \brief           Start a forced conversion or collect its result on a later foreground pass
+ */
 void app_bme280_process(void) {
+    struct bme280_data data;
     uint32_t now = bsp_time_ms();
+    int8_t result;
 
-    /*
-     * Zero permits the first attempt immediately.
-     * Subsequent attempts use the interval selected by
-     * the previous outcome, independently of readings availability.
-     */
-    if ((uint32_t)(now - last_start) < poll_interval_ms) {
+    if ((uint32_t)(now - last_poll_ms) < poll_interval_ms) {
         return;
     }
 
-    last_start = now;
-
-    /*
-     * Another local client owns the bus.
-     * Do not enter Bosch SensorAPI or modify sensor state.
-     */
+    /* A busy bus defers the current phase, including an outstanding read. */
     if (ui2c_busy(bsp_i2c_bus())) {
+        last_poll_ms = now;
         poll_interval_ms = BME280_BUS_RETRY_INTERVAL_MS;
         return;
     }
 
-    struct bme280_data data;
-
-    int8_t result = BME280_OK;
-
-    /* Initialize only when the sensor context is unavailable. */
-    if (!initialized) {
-        result = prv_init_sensor();
+    if (measuring) {
+        measuring = false;
+        result = bme280_get_sensor_data(BME280_ALL, &data, &sensor);
+    } else {
+        last_start_ms = now;
+        result = initialized ? BME280_OK : prv_init_sensor();
+        if (result == BME280_OK) {
+            result = bme280_set_sensor_mode(BME280_POWERMODE_FORCED, &sensor);
+        }
+        if (result == BME280_OK) {
+            measuring = true;
+            last_poll_ms = bsp_time_ms();
+            poll_interval_ms = measurement_delay_ms;
+            return;
+        }
     }
 
-    if (result == BME280_OK) {
-        result = prv_read_sample(&data);
-    }
-
+    /* Keep the normal interval start-to-start, independent of conversion time. */
+    last_poll_ms = last_start_ms;
     valid = result == BME280_OK;
 
     /*
@@ -139,7 +136,7 @@ void app_bme280_process(void) {
         uint32_t delay = prv_defer_interval_ms(port.status);
 
         if (delay != 0U) {
-            last_start = bsp_time_ms();
+            last_poll_ms = bsp_time_ms();
             poll_interval_ms = delay;
             return;
         }

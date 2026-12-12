@@ -14,8 +14,8 @@ typedef struct {
     uint32_t humidity_centi_percent;
 } app_bme280_readings_t;
 
-/* Foreground only. First call reads immediately; normal polling interval is 250 ms.
- * Blocking, with no catch-up reads for missed periods. */
+/* Foreground only. First call starts acquisition. Conversion spans foreground
+ * passes. Bus transfers remain synchronous. Normal start interval is 250 ms. */
 void app_bme280_process(void);
 
 /* Foreground only. Copies saved readings without I/O. An acquisition error makes
