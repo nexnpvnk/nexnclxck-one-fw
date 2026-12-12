@@ -39,6 +39,8 @@ const char* const app_ui_effect_names[APP_UI_EFFECT_COUNT] = {
     "glitch",
 };
 
+const char* const app_ui_dot_names[APP_UI_DOTS_COUNT] = {"progress", "off", "single"};
+
 const char* const app_ui_points_names[APP_UI_POINTS_COUNT] = {
     "rtc",
     "off",
@@ -59,7 +61,12 @@ _Static_assert((unsigned)APP_CFG_DISPLAY_EFFECT < APP_UI_EFFECT_COUNT, "Unknown 
 _Static_assert((unsigned)APP_CFG_DISPLAY_POINTS < APP_UI_POINTS_COUNT, "Unknown factory separator effect");
 _Static_assert((unsigned)APP_CFG_EXERCISE_MODE < APP_UI_EXERCISE_COUNT, "Unknown factory cathode exercise");
 
+_Static_assert((unsigned)APP_CFG_SECONDS_EFFECT < APP_UI_EFFECT_COUNT, "Unknown seconds transition");
+_Static_assert((unsigned)APP_CFG_DISPLAY_DOTS < APP_UI_DOTS_COUNT, "Unknown internal dot effect");
+
 static app_ui_effect_settings_t settings = {
+    .seconds = APP_CFG_SECONDS_EFFECT,
+    .dots = APP_CFG_DISPLAY_DOTS,
     .effect = APP_CFG_DISPLAY_EFFECT,
     .points = APP_CFG_DISPLAY_POINTS,
     .exercise = APP_CFG_EXERCISE_MODE,
@@ -72,6 +79,7 @@ static struct {
     uint32_t random;
     uint8_t order[APP_DISPLAY_MAX_DIGITS];
     uint8_t view;
+    uint8_t first; /* Only a seconds tick can start after the first digit. */
     uint8_t mode;
     bool keep_separators;
     bool ready;
@@ -94,7 +102,9 @@ bool app_ui_set_effect_settings(const app_ui_effect_settings_t* new_settings) {
     if (new_settings == NULL ||
         new_settings->effect >= APP_UI_EFFECT_COUNT ||
         new_settings->points >= APP_UI_POINTS_COUNT ||
-        new_settings->exercise >= APP_UI_EXERCISE_COUNT) {
+        new_settings->exercise >= APP_UI_EXERCISE_COUNT ||
+        new_settings->seconds >= APP_UI_EFFECT_COUNT ||
+        new_settings->dots >= APP_UI_DOTS_COUNT) {
         return false;
     }
     settings = *new_settings;
@@ -171,8 +181,8 @@ static uint8_t prv_depth_index(const uint8_t* order, uint8_t digit) {
  */
 static bool prv_roll(app_display_frame_t* frame, const app_display_profile_t* profile, uint8_t mode, uint32_t tick) {
     const app_display_layout_t* layout = profile->layout;
-    const uint8_t* digits = layout->digits;
-    uint8_t count = layout->digit_count;
+    const uint8_t* digits = layout->digits + transition.first;
+    uint8_t count = layout->digit_count - transition.first;
     const uint8_t* depth = mode == APP_UI_EFFECT_DEPTH ? profile->digit_depth_order : NULL;
     bool active = false;
 
@@ -311,8 +321,8 @@ static bool prv_render(
     uint32_t elapsed
 ) {
     const app_display_layout_t* layout = profile->layout;
-    const uint8_t* digits = layout->digits;
-    uint8_t count = layout->digit_count;
+    const uint8_t* digits = layout->digits + transition.first;
+    uint8_t count = layout->digit_count - transition.first;
     uint8_t mode = transition.mode;
     uint32_t tick = elapsed / TRANSITION_STEP_MS;
 
@@ -439,12 +449,12 @@ static const uint32_t point_masks[APP_UI_POINTS_COUNT][2] = {
  * \param[in,out]   frame: Frame whose clock separators may be adjusted.
  * \param[in]       profile: Active display geometry.
  * \param[in]       now: Monotonic time in milliseconds.
+ * \param[in]       mode: Committed or previewed separator effect.
  */
-static void prv_points(app_display_frame_t* frame, const app_display_profile_t* profile, uint32_t now) {
+static void prv_points(app_display_frame_t* frame, const app_display_profile_t* profile, uint32_t now, uint8_t mode) {
     uint32_t cycle_ms;
     uint32_t pattern;
     uint16_t points = frame->blink_elements;
-    uint8_t mode = settings.points;
     uint8_t attenuation = 0U;
 
     if (mode == APP_UI_POINTS_RTC || points == 0U) {
@@ -478,32 +488,45 @@ static void prv_points(app_display_frame_t* frame, const app_display_profile_t* 
  * \param[in]       target: Latest unanimated view content.
  * \param[in]       view: Identifier of the active screen.
  * \param[in]       now: Monotonic time in milliseconds.
+ * \param[in]       preview: Temporary menu choices, or `NULL` for the live view.
  * \param[out]      temporary: Whether an accepted frame shows intermediate content.
  * \return          The result from `app_display_present()`.
  */
-nixie_status_t app_ui_effect_present(const app_display_frame_t* target, uint8_t view, uint32_t now, bool* temporary) {
+nixie_status_t app_ui_effect_present(
+    const app_display_frame_t* target,
+    screen_t view,
+    uint32_t now,
+    const app_ui_effect_settings_t* preview,
+    bool* temporary
+) {
+    const app_ui_effect_settings_t* selected = preview != NULL ? preview : &settings;
     const app_display_profile_t* profile = app_display_profile();
     const app_display_layout_t* layout = profile->layout;
     app_display_frame_t frame = *target;
     nixie_status_t result;
     bool active = false;
 
-    if (transition.ready && transition.mode == APP_UI_EFFECT_NORMAL && settings.effect != APP_UI_EFFECT_NORMAL) {
+    if (transition.ready && transition.mode == APP_UI_EFFECT_NORMAL) {
         bool view_changed = view != transition.view;
-        bool changed = view_changed;
+        uint8_t first = 0U;
+        uint8_t mode = selected->effect;
 
-        for (uint8_t idx = 0U; idx < layout->digit_count && !changed; ++idx) {
-            uint8_t element = layout->digits[idx];
-
-            changed = target->symbols[element] != transition.previous[element];
+        while (!view_changed &&
+               first < layout->digit_count &&
+               target->symbols[layout->digits[first]] == transition.previous[layout->digits[first]]) {
+            ++first;
         }
-        if (changed) {
-            uint8_t mode = settings.effect;
-
+        transition.first = 0U;
+        if (view == SCREEN_TIME && layout->digit_count == APP_UI_TIME_HMS_DIGITS && first >= APP_UI_TIME_HM_DIGITS) {
+            transition.first = APP_UI_TIME_HM_DIGITS;
+            mode = selected->seconds;
+        }
+        if (first < layout->digit_count && mode != APP_UI_EFFECT_NORMAL) {
             if (mode == APP_UI_EFFECT_EVAPORATE || mode == APP_UI_EFFECT_GLITCH) {
-                prv_shuffle(layout->digit_count, now);
+                prv_shuffle(layout->digit_count - transition.first, now);
             }
-            if (mode != APP_UI_EFFECT_GLITCH ||
+            if (preview != NULL ||
+                mode != APP_UI_EFFECT_GLITCH ||
                 (transition.random >> SHUFFLE_SAMPLE_SHIFT) % GLITCH_CHANCE_DIVISOR == 0U) {
                 memcpy(transition.from, transition.previous, sizeof(transition.from));
                 transition.mode = mode;
@@ -530,10 +553,10 @@ nixie_status_t app_ui_effect_present(const app_display_frame_t* target, uint8_t 
             }
         }
     }
-    prv_points(&frame, profile, now);
+    prv_points(&frame, profile, now, selected->points);
     if (frame.blend != 0U) {
         memcpy(frame.blend_symbols, frame.symbols, sizeof(frame.blend_symbols));
-        for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
+        for (uint8_t idx = transition.first; idx < layout->digit_count; ++idx) {
             uint8_t element = layout->digits[idx];
 
             if (transition.mode != APP_UI_EFFECT_HYBRID || target->symbols[element] != 0U) {

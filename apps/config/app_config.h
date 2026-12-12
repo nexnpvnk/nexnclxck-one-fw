@@ -12,6 +12,8 @@
 /* Nixie display. The menu also uses the factory level, so keep it visible (1..1000). */
 #define APP_CFG_DISPLAY_BRIGHTNESS_PM     1000U
 #define APP_CFG_DISPLAY_EFFECT            APP_UI_EFFECT_CROSSFADE
+#define APP_CFG_SECONDS_EFFECT            APP_UI_EFFECT_CROSSFADE
+#define APP_CFG_DISPLAY_DOTS              APP_UI_DOTS_PROGRESS
 #define APP_CFG_DISPLAY_POINTS            APP_UI_POINTS_RTC
 #define APP_CFG_EXERCISE_MODE             APP_UI_EXERCISE_ALL
 
@@ -45,6 +47,9 @@
 /* Startup and behavior parameters below are never stored in Flash. */
 #define APP_CFG_HV_TARGET_V               180U
 #define APP_CFG_BME280_SAMPLE_INTERVAL_MS 250U
+#define APP_CFG_TEMPERATURE_RGB           {255U, 60U, 0U}
+#define APP_CFG_HUMIDITY_RGB              {0U, 96U, 255U}
+#define APP_CFG_PRESSURE_RGB              {0U, 255U, 96U}
 #define APP_CFG_EXERCISE_INTERVAL_MS      300000U
 #define APP_CFG_EXERCISE_STEP_MS          250U
 
@@ -61,6 +66,8 @@
 #define APP_CFG_MANUAL_SCREEN_MS          10000U
 #define APP_CFG_NIGHT_WAKE_MS             30000U
 #define APP_CFG_MENU_TIMEOUT_MS           30000U
+#define APP_CFG_QUICK_BRIGHTNESS_STEP_PM  50U
+#define APP_CFG_EFFECT_PREVIEW_DELAY_MS   650U
 #define APP_CFG_MENU_ERROR_MS             800U
 #define APP_CFG_MENU_SELECT_FADE_MS       1500U
 #define APP_CFG_MENU_ADJUST_FADE_MS       500U

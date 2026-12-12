@@ -38,6 +38,13 @@ typedef enum {
 } app_ui_effect_t;
 
 typedef enum {
+    APP_UI_DOTS_PROGRESS = 0,
+    APP_UI_DOTS_OFF,
+    APP_UI_DOTS_SINGLE,
+    APP_UI_DOTS_COUNT,
+} app_ui_dots_t;
+
+typedef enum {
     APP_UI_POINTS_RTC = 0,
     APP_UI_POINTS_OFF,
     APP_UI_POINTS_STEADY,
@@ -63,9 +70,12 @@ typedef struct {
     uint8_t effect;
     uint8_t points;
     uint8_t exercise;
+    uint8_t seconds;
+    uint8_t dots;
 } app_ui_effect_settings_t;
 
 extern const char* const app_ui_effect_names[APP_UI_EFFECT_COUNT];
+extern const char* const app_ui_dot_names[APP_UI_DOTS_COUNT];
 extern const char* const app_ui_points_names[APP_UI_POINTS_COUNT];
 extern const char* const app_ui_exercise_names[APP_UI_EXERCISE_COUNT];
 
@@ -91,10 +101,9 @@ nixie_status_t app_ui_request_cathode_exercise(void);
  * unavailable; invalid keys/events and calls before initialization are ignored.
  * LEFT/RIGHT browse normal views. OK opens settings. Short FN returns to time.
  * Release a long FN on the clock screen to synchronize to the nearest minute.
- * In the menu, LEFT/RIGHT choose a group, item or digit. Short OK opens the item
- * or toggles digit adjustment, where LEFT/RIGHT change the focused value. Long OK
- * confirms the entire draft. Short FN goes back, and long FN discards the draft
- * and exits. */
+ * Hold OK on the clock for quick brightness, or in the group list for service.
+ * The calendar cursor selects pairs. Long OK applies a draft and long FN exits.
+ * Quick brightness also accepts short OK to apply and short FN to cancel. */
 void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event);
 
 #endif /* APP_UI_H */
