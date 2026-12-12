@@ -54,19 +54,49 @@ bool shell_init(WshShell_t* shell) {
     return true;
 }
 
+/**
+ * \brief           Feed at most one line per foreground turn and reject interrupted input
+ * \param[in,out]   shell: Board console
+ * \param[in]       cancel_handler: Optional monitor cancellation callback
+ */
 void shell_process(WshShell_t* shell, void (*cancel_handler)(void)) {
-    uint8_t data[32];
-    int len;
+    static uint8_t data[32];
+    static uint8_t offset;
+    static uint8_t count;
+    static bool discard;
 
     bsp_uart_process();
 
-    /* Bound each foreground turn so transport deadlines/completions progress. */
-    if ((len = bsp_uart_read(data, sizeof(data))) > 0) {
-        for (int i = 0; i < len; ++i) {
-            if (data[i] == WSH_SHELL_SYM_CANCEL && cancel_handler != NULL) {
-                cancel_handler();
+    if (offset == count) {
+        int32_t len = bsp_uart_read(data, sizeof(data));
+
+        if (len == BSP_UART_RX_LOST) {
+            discard = true;
+            WSH_SHELL_PRINT_WARN("UART RX lost. Press Enter to resume.\n");
+            WshShell_InsertChar(shell, WSH_SHELL_SYM_CANCEL);
+        }
+        if (len <= 0) {
+            return;
+        }
+        offset = 0U;
+        count = (uint8_t)len;
+    }
+    while (offset < count) {
+        uint8_t byte = data[offset++];
+        bool end = byte == WSH_SHELL_CHAR_CR || byte == WSH_SHELL_CHAR_LF;
+
+        if (discard) {
+            if (!end && byte != WSH_SHELL_SYM_CANCEL) {
+                continue;
             }
-            WshShell_InsertChar(shell, (WshShell_Char_t)data[i]);
+            discard = false;
+        }
+        if (byte == WSH_SHELL_SYM_CANCEL && cancel_handler != NULL) {
+            cancel_handler();
+        }
+        WshShell_InsertChar(shell, (WshShell_Char_t)byte);
+        if (end) {
+            break;
         }
     }
 }

@@ -26,6 +26,8 @@ static volatile bool tx_wait_tc;
 static volatile bool tx_retry_pending;
 static uint16_t rx_dma_pos;
 static volatile bool rx_restart_pending;
+static volatile bool rx_loss_pending;
+static volatile bsp_uart_rx_stats_t rx_stats;
 static bool initialized;
 
 static uint32_t prv_lock(void) {
@@ -80,10 +82,15 @@ static void prv_tx_finish(void) {
     prv_tx_start();
 }
 
+/**
+ * \brief           Queue a complete DMA span or mark the receive stream as interrupted
+ * \param[in]       data: Contiguous received bytes
+ * \param[in]       len: Span length in bytes
+ */
 static void prv_rx_write(const uint8_t* data, uint16_t len) {
-    lwrb_sz_t written;
-    if (len != 0U) {
-        (void)lwrb_write_ex(&rx_rb, data, len, &written, LWRB_FLAG_WRITE_ALL);
+    if (len != 0U && !lwrb_write_ex(&rx_rb, data, len, NULL, LWRB_FLAG_WRITE_ALL)) {
+        ++rx_stats.overflows;
+        rx_loss_pending = true;
     }
 }
 
@@ -122,10 +129,15 @@ static void prv_rx_service(void) {
     uint32_t before = DMA1->ISR;
     uint32_t remaining = DMA1_Channel5->CNDTR;
     uint32_t flags = DMA1->ISR;
+    bool dma_error = (flags & DMA_ISR_TEIF5) != 0U;
+    bool uart_error = (USART1->ISR & UART_RX_ERRORS) != 0U;
     if (((before ^ flags) & DMA_ISR_TCIF5) != 0U) {
         remaining = DMA1_Channel5->CNDTR;
     }
-    if ((flags & DMA_ISR_TEIF5) != 0U || (USART1->ISR & UART_RX_ERRORS) != 0U) {
+    if (dma_error || uart_error) {
+        rx_stats.dma_errors += dma_error;
+        rx_stats.uart_errors += uart_error;
+        rx_loss_pending = true;
         prv_rx_stop();
         USART1->ICR = USART_ICR_ORECF | USART_ICR_NCF | USART_ICR_FECF | USART_ICR_PECF;
         return;
@@ -184,14 +196,45 @@ void bsp_uart_process(void) {
     prv_unlock(primask);
 }
 
+/**
+ * \brief           Snapshot receive diagnostics across both UART and DMA interrupts
+ * \return          Cumulative error counts
+ */
+bsp_uart_rx_stats_t bsp_uart_rx_stats(void) {
+    bsp_uart_rx_stats_t stats;
+    uint32_t primask = prv_lock();
+
+    stats = rx_stats;
+    prv_unlock(primask);
+    return stats;
+}
+
+/**
+ * \brief           Read a contiguous portion of the stream from the foreground
+ * \param[out]      data: Destination, valid only for a positive return value
+ * \param[in]       len: Destination capacity in bytes
+ * \return          Byte count, \ref BSP_UART_RX_LOST on discontinuity or -1 on invalid input
+ */
 int bsp_uart_read(void* data, size_t len) {
+    lwrb_sz_t count;
+
     if (!initialized || data == NULL) {
         return -1;
     }
     if (len == 0U) {
         return 0;
     }
-    return (int)lwrb_read(&rx_rb, data, (lwrb_sz_t)len);
+    count = lwrb_read(&rx_rb, data, (lwrb_sz_t)len);
+    /* Check after copying so a concurrent loss cannot join a prefix and suffix. */
+    if (rx_loss_pending) {
+        uint32_t primask = prv_lock();
+
+        lwrb_reset(&rx_rb);
+        rx_loss_pending = false;
+        prv_unlock(primask);
+        return BSP_UART_RX_LOST;
+    }
+    return (int)count;
 }
 
 int bsp_uart_write(const void* data, size_t len) {

@@ -3,14 +3,26 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/** \brief           Read detected a break in the byte stream and discarded queued input. */
+#define BSP_UART_RX_LOST (-2)
+
+/** \brief           Cumulative receive error counts since boot */
+typedef struct {
+    uint32_t overflows;   /*!< Ring writes rejected for lack of space */
+    uint32_t uart_errors; /*!< UART error events */
+    uint32_t dma_errors;  /*!< RX DMA transfer errors */
+} bsp_uart_rx_stats_t;
+
 bool bsp_uart_init(void);
 void bsp_uart_process(void);
-
+bsp_uart_rx_stats_t bsp_uart_rx_stats(void);
+/* On BSP_UART_RX_LOST, discard partial input and wait for a new line boundary. */
 int bsp_uart_read(void* data, size_t len);
 
 /* Foreground only, with interrupts and SysTick enabled. Blocks while feeding
