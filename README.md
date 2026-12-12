@@ -4,8 +4,9 @@
 
 A personal pet project: a Nixie clock and an embedded MCU template.
 
-Firmware for STM32F051x8 with six IN-12B tubes, four INS-1 indicators, RTC,
-a high-voltage converter, WS2812 lighting, buttons, a buzzer and BME280.
+The base clock has four digit tubes. Extended (Premium) has six. The active
+profile below uses six IN-12B tubes and four INS-1 indicators. Both versions use
+STM32F051x8, RTC, a high-voltage converter, WS2812 lighting, buttons, a buzzer and BME280.
 Drivers access registers through CMSIS. Flash: 64 KiB. RAM: 8 KiB.
 
 | Device | Initial settings |
@@ -158,6 +159,7 @@ clock set -d 2026-11-14 -t 12:34:56
 | RTC status and calendar | `clock` |
 | Set date and time | `clock set -d 2026-11-14 -t 12:34:56` |
 | Latest BME280 result / monitor | `bme280` / `bme280 -w` |
+| RX ring overflows and UART / DMA errors since boot | `uart` |
 | HV status / monitor | `hv` / `hv -w` |
 | HV target, 170..220 V | `hv set -v 180` |
 | HV PWM, 20000..50000 Hz | `hv set -f 24000` |
