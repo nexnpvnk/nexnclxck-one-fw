@@ -97,8 +97,12 @@ void app_main(void) {
         app_ui_process(display_enabled);
         app_bme280_process();
         bsp_i2c_process();
+#if APP_CLI_DEVICE_COMMANDS
         shell_process(&shell, app_cli_watch_cancel);
         /* Handle cancellation and commands before the next periodic CLI output. */
         app_cli_process(&shell);
+#else
+        shell_process(&shell, NULL);
+#endif /* APP_CLI_DEVICE_COMMANDS */
     }
 }

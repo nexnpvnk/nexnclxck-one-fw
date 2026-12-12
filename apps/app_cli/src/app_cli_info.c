@@ -4,14 +4,6 @@
 #include "bsp_board.h"
 #include "wsh_shell.h"
 
-enum { OPT_DEFAULT, OPT_HELP, OPT_END };
-
-static const WshShellOption_t info_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show device information")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
 static WSH_SHELL_RET_STATE_t prv_info_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
@@ -57,7 +49,7 @@ const WshShellCmd_t app_cli_info_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "info",
     .Descr = "Show device information",
-    .Options = info_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(info_opts),
+    .Options = app_cli_read_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
     .Handler = prv_info_handler,
 };

@@ -32,7 +32,9 @@ enum { APP_CLI_OPT_DEFAULT, APP_CLI_OPT_HELP, APP_CLI_OPT_WATCH, APP_CLI_OPT_END
 
 extern const WshShellOption_t app_cli_read_options[3];
 extern const WshShellOption_t app_cli_action_options[3];
+#if APP_CLI_DEVICE_COMMANDS
 extern const WshShellOption_t app_cli_watch_options[4];
+#endif /* APP_CLI_DEVICE_COMMANDS */
 
 /* Values are borrowed argv pointers indexed by option ID, valid only on READY.
  * Absent options are NULL; flags point to their token, strings and enums to their

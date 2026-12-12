@@ -11,6 +11,8 @@ extern "C" {
 #endif
 
 bool app_cli_init(WshShell_t* shell);
+
+#if APP_CLI_DEVICE_COMMANDS
 void app_cli_process(const WshShell_t* shell);
 
 typedef enum {
@@ -27,6 +29,7 @@ typedef struct {
 /* One active monitor. The source must have static lifetime and be ready before starting. */
 void app_cli_watch_start(const app_cli_watch_t* source);
 void app_cli_watch_cancel(void);
+#endif /* APP_CLI_DEVICE_COMMANDS */
 
 #ifdef __cplusplus
 }

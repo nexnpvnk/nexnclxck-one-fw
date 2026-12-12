@@ -5,18 +5,21 @@
 #include "app_cli.h"
 
 #include "app_cli_args.h"
-#include "app_cli_bme280.h"
-#include "app_cli_buzzer.h"
 #include "app_cli_clock.h"
 #include "app_cli_display.h"
-#include "app_cli_hv.h"
 #include "app_cli_info.h"
 #include "app_cli_light.h"
-#include "bsp_time.h"
 #include "bsp_uart.h"
 #include "wsh_shell.h"
 
+#if APP_CLI_DEVICE_COMMANDS
+#include "app_cli_bme280.h"
+#include "app_cli_buzzer.h"
+#include "app_cli_hv.h"
+#include "bsp_time.h"
+
 #define APP_CLI_WATCH_INTERVAL_MS 1000U
+#endif /* APP_CLI_DEVICE_COMMANDS */
 
 const WshShellOption_t app_cli_read_options[] = {
     {APP_CLI_OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
@@ -30,12 +33,14 @@ const WshShellOption_t app_cli_action_options[] = {
     {APP_CLI_OPT_END, WSH_SHELL_OPT_END()},
 };
 
+#if APP_CLI_DEVICE_COMMANDS
 const WshShellOption_t app_cli_watch_options[] = {
     {APP_CLI_OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
     {APP_CLI_OPT_HELP, WSH_SHELL_OPT_HELP()},
     {APP_CLI_OPT_WATCH, WSH_SHELL_OPT_WO_PARAM(WSH_SHELL_OPT_ACCESS_READ, "-w", "--watch", "Update every second")},
     {APP_CLI_OPT_END, WSH_SHELL_OPT_END()},
 };
+#endif /* APP_CLI_DEVICE_COMMANDS */
 
 /**
  * \brief           Report receive losses detected by the console transport
@@ -79,9 +84,11 @@ static const WshShellCmd_t uart_cmd = {
 static const WshShellCmd_t* app_cli_commands[] = {
     &app_cli_info_cmd,
     &app_cli_clock_cmd,
+#if APP_CLI_DEVICE_COMMANDS
     &app_cli_bme280_cmd,
     &app_cli_buzzer_cmd,
     &app_cli_hv_cmd,
+#endif /* APP_CLI_DEVICE_COMMANDS */
     &app_cli_display_cmd,
     &app_cli_light_cmd,
     &uart_cmd,
@@ -94,6 +101,12 @@ _Static_assert(
 );
 #endif /* WSH_SHELL_AUTOCOMPLETE */
 
+bool app_cli_init(WshShell_t* shell) {
+    return WshShellCmd_Attach(&shell->Commands, app_cli_commands, WSH_SHELL_ARR_LEN(app_cli_commands)) ==
+           WSH_SHELL_RET_STATE_SUCCESS;
+}
+
+#if APP_CLI_DEVICE_COMMANDS
 static struct {
     const app_cli_watch_t* source;
     uint32_t last_print_ms;
@@ -117,11 +130,6 @@ void app_cli_watch_start(const app_cli_watch_t* source) {
     watch.source = source;
     watch.last_print_ms = bsp_time_ms();
     WSH_SHELL_PRINT_SYS("%s watch\n", source->name);
-}
-
-bool app_cli_init(WshShell_t* shell) {
-    return WshShellCmd_Attach(&shell->Commands, app_cli_commands, WSH_SHELL_ARR_LEN(app_cli_commands)) ==
-           WSH_SHELL_RET_STATE_SUCCESS;
 }
 
 /**
@@ -166,6 +174,8 @@ void app_cli_process(const WshShell_t* shell) {
         WSH_SHELL_PRINT("\033[%uD", (unsigned)(command_line->Len - command_line->CursorPos));
     }
 }
+
+#endif /* APP_CLI_DEVICE_COMMANDS */
 
 #if WSH_SHELL_CMD_PRINT_OPT_OVERVIEW
 /**
