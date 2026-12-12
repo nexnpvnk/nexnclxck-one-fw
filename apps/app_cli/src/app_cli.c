@@ -13,9 +13,68 @@
 #include "app_cli_info.h"
 #include "app_cli_light.h"
 #include "bsp_time.h"
+#include "bsp_uart.h"
 #include "wsh_shell.h"
 
 #define APP_CLI_WATCH_INTERVAL_MS 1000U
+
+const WshShellOption_t app_cli_read_options[] = {
+    {APP_CLI_OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
+    {APP_CLI_OPT_HELP, WSH_SHELL_OPT_HELP()},
+    {APP_CLI_OPT_END, WSH_SHELL_OPT_END()},
+};
+
+const WshShellOption_t app_cli_action_options[] = {
+    {APP_CLI_OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Run command")},
+    {APP_CLI_OPT_HELP, WSH_SHELL_OPT_HELP()},
+    {APP_CLI_OPT_END, WSH_SHELL_OPT_END()},
+};
+
+const WshShellOption_t app_cli_watch_options[] = {
+    {APP_CLI_OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
+    {APP_CLI_OPT_HELP, WSH_SHELL_OPT_HELP()},
+    {APP_CLI_OPT_WATCH, WSH_SHELL_OPT_WO_PARAM(WSH_SHELL_OPT_ACCESS_READ, "-w", "--watch", "Update every second")},
+    {APP_CLI_OPT_END, WSH_SHELL_OPT_END()},
+};
+
+/**
+ * \brief           Report receive losses detected by the console transport
+ * \param[in]       cmd: Command descriptor
+ * \param[in]       argc: Argument count
+ * \param[in]       argv: Argument vector
+ * \param[in]       ctx: Shell context
+ * \return          Shell command result
+ */
+static WSH_SHELL_RET_STATE_t prv_uart_handler(
+    const WshShellCmd_t* cmd,
+    WshShell_Size_t argc,
+    const WshShell_Char_t* argv[],
+    void* ctx
+) {
+    app_cli_args_result_t result = app_cli_collect_args(cmd, argc, argv, ctx, NULL, 0U);
+    bsp_uart_rx_stats_t stats;
+
+    if (result != APP_CLI_ARGS_READY) {
+        return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
+    }
+    stats = bsp_uart_rx_stats();
+    WSH_SHELL_PRINT_SYS(
+        "RX errors | Ring full %lu | UART %lu | DMA %lu\n",
+        (unsigned long)stats.overflows,
+        (unsigned long)stats.uart_errors,
+        (unsigned long)stats.dma_errors
+    );
+    return WSH_SHELL_RET_STATE_SUCCESS;
+}
+
+static const WshShellCmd_t uart_cmd = {
+    .Groups = WSH_SHELL_CMD_GROUP_LOW_LEVEL,
+    .Name = "uart",
+    .Descr = "RX errors since boot",
+    .Options = app_cli_read_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
+    .Handler = prv_uart_handler,
+};
 
 static const WshShellCmd_t* app_cli_commands[] = {
     &app_cli_info_cmd,
@@ -25,6 +84,7 @@ static const WshShellCmd_t* app_cli_commands[] = {
     &app_cli_hv_cmd,
     &app_cli_display_cmd,
     &app_cli_light_cmd,
+    &uart_cmd,
 };
 
 #if WSH_SHELL_AUTOCOMPLETE

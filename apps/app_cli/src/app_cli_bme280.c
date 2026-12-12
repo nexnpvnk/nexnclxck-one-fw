@@ -3,15 +3,6 @@
 #include "app_cli.h"
 #include "app_cli_args.h"
 
-enum { OPT_DEFAULT, OPT_HELP, OPT_WATCH, OPT_END };
-
-static const WshShellOption_t read_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show latest temperature, pressure and humidity")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_WATCH, WSH_SHELL_OPT_WO_PARAM(WSH_SHELL_OPT_ACCESS_READ, "-w", "--watch", "Show readings once per second")},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
 /**
  * \brief           Print the latest saved sensor readings
  * \return          `true` if a sample was printed, otherwise `false`.
@@ -69,14 +60,14 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
     void* ctx
 ) {
     app_cli_args_result_t args_result;
-    const char* values[OPT_END];
+    const char* values[APP_CLI_OPT_END];
 
     args_result = app_cli_collect_args(cmd, argc, argv, ctx, values, WSH_SHELL_ARR_LEN(values));
     if (args_result != APP_CLI_ARGS_READY) {
         return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
-    if (values[OPT_WATCH] != NULL) {
+    if (values[APP_CLI_OPT_WATCH] != NULL) {
         app_cli_watch_start(&bme280_watch);
     }
     if (!prv_print_readings()) {
@@ -88,8 +79,8 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
 const WshShellCmd_t app_cli_bme280_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_LOW_LEVEL,
     .Name = "bme280",
-    .Descr = "BME280 readings: show / watch",
-    .Options = read_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(read_opts),
+    .Descr = "Temperature, pressure and humidity",
+    .Options = app_cli_watch_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_watch_options),
     .Handler = prv_read_handler,
 };

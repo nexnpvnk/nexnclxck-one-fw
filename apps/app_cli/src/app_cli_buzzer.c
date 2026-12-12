@@ -10,20 +10,8 @@
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_FREQUENCY, OPT_VOLUME, OPT_END };
 
-static const WshShellOption_t read_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show buzzer status")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
-static const WshShellOption_t control_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Enable or disable buzzer")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
 static const WshShellOption_t set_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set buzzer parameters (either or both)")},
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more options")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
     {OPT_FREQUENCY, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-f", "--frequency", "Frequency in Hz (100..10000)")},
     {OPT_VOLUME, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-v", "--volume", "Volume (0..100%)")},
@@ -100,7 +88,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     has_frequency = values[OPT_FREQUENCY] != NULL;
     has_volume = values[OPT_VOLUME] != NULL;
     if (!has_frequency && !has_volume) {
-        WSH_SHELL_PRINT_WARN("Specify --frequency or --volume (or both); see buzzer set --help\n");
+        WSH_SHELL_PRINT_WARN("Missing option. See buzzer set --help\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (!app_cli_read_optional_decimal(
@@ -123,7 +111,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         WSH_SHELL_PRINT_ERR("Failed to set buzzer volume\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    WSH_SHELL_PRINT_INFO("Buzzer parameters updated\n");
+    WSH_SHELL_PRINT_INFO("Buzzer updated\n");
     return prv_print_status();
 }
 
@@ -195,8 +183,8 @@ static const WshShellCmd_t on_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "on",
     .Descr = "Enable buzzer",
-    .Options = control_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(control_opts),
+    .Options = app_cli_action_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_action_options),
     .Handler = prv_on_handler,
 };
 
@@ -204,8 +192,8 @@ static const WshShellCmd_t off_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "off",
     .Descr = "Disable buzzer",
-    .Options = control_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(control_opts),
+    .Options = app_cli_action_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_action_options),
     .Handler = prv_off_handler,
 };
 
@@ -228,8 +216,8 @@ const WshShellCmd_t app_cli_buzzer_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "buzzer",
     .Descr = "Buzzer control",
-    .Options = read_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(read_opts),
+    .Options = app_cli_read_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
     .Handler = prv_read_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),

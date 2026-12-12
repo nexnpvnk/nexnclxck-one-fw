@@ -16,33 +16,15 @@ static const WshShellOptionEnum_t effect_choices = {
     .Count = LEDFX_EFFECT_COUNT,
 };
 
-static const WshShellOption_t read_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show lighting parameters")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
-static const WshShellOption_t reset_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Restore startup lighting parameters")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
 static const WshShellOption_t set_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more lighting parameters")},
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more options")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
     {OPT_EFFECT, WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-e", "--effect", &effect_choices, "Lighting effect")},
     {OPT_PRIMARY, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "", "--primary", "Primary color (0xRRGGBB)")},
     {OPT_SECONDARY, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "", "--secondary", "Secondary color (0xRRGGBB)")},
     {OPT_SPEED,
      WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-s", "--speed", "Effect speed (0..255; higher is faster)")},
-    {OPT_BRIGHTNESS,
-     WSH_SHELL_OPT_STR(
-         WSH_SHELL_OPT_ACCESS_WRITE,
-         "-b",
-         "--brightness",
-         "Lighting brightness (0..255; 0 turns lighting off)"
-     )},
+    {OPT_BRIGHTNESS, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-b", "--brightness", "Brightness (0..255, 0 off)")},
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
@@ -158,7 +140,7 @@ static WSH_SHELL_RET_STATE_t prv_reset_handler(
         WSH_SHELL_PRINT_ERR("Lighting unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    WSH_SHELL_PRINT_INFO("Startup lighting parameters restored\n");
+    WSH_SHELL_PRINT_INFO("Lighting reset\n");
     return prv_print_status();
 }
 
@@ -190,7 +172,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         values[OPT_SECONDARY] == NULL &&
         values[OPT_SPEED] == NULL &&
         values[OPT_BRIGHTNESS] == NULL) {
-        WSH_SHELL_PRINT_WARN("Specify lighting parameters; see light set --help\n");
+        WSH_SHELL_PRINT_WARN("Missing option. See light set --help\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
@@ -208,11 +190,11 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         desired.effect = (ledfx_effect_t)effect;
     }
     if (values[OPT_PRIMARY] != NULL && !prv_parse_color(values[OPT_PRIMARY], &desired.primary)) {
-        WSH_SHELL_PRINT_WARN("Invalid primary color: expected 0xRRGGBB\n");
+        WSH_SHELL_PRINT_WARN("--primary expects 0xRRGGBB\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (values[OPT_SECONDARY] != NULL && !prv_parse_color(values[OPT_SECONDARY], &desired.secondary)) {
-        WSH_SHELL_PRINT_WARN("Invalid secondary color: expected 0xRRGGBB\n");
+        WSH_SHELL_PRINT_WARN("--secondary expects 0xRRGGBB\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     value = desired.speed;
@@ -237,7 +219,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         WSH_SHELL_PRINT_ERR("Failed to apply lighting parameters\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    WSH_SHELL_PRINT_INFO("Lighting parameters accepted\n");
+    WSH_SHELL_PRINT_INFO("Lighting updated\n");
     return prv_print_status();
 }
 
@@ -253,9 +235,9 @@ static const WshShellCmd_t set_cmd = {
 static const WshShellCmd_t reset_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "reset",
-    .Descr = "Restore startup lighting parameters and restart the effect",
-    .Options = reset_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(reset_opts),
+    .Descr = "Restore defaults and restart effect",
+    .Options = app_cli_action_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_action_options),
     .Handler = prv_reset_handler,
 };
 
@@ -265,8 +247,8 @@ const WshShellCmd_t app_cli_light_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "light",
     .Descr = "WS2812 lighting parameters",
-    .Options = read_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(read_opts),
+    .Options = app_cli_read_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
     .Handler = prv_read_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),

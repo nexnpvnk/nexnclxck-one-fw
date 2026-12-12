@@ -27,6 +27,13 @@ typedef enum {
     APP_CLI_ARGS_ERROR, /* Invalid input; the handler must return a parameter error. */
 } app_cli_args_result_t;
 
+/* IDs for the shared tables. Only the watch table accepts a flag. */
+enum { APP_CLI_OPT_DEFAULT, APP_CLI_OPT_HELP, APP_CLI_OPT_WATCH, APP_CLI_OPT_END };
+
+extern const WshShellOption_t app_cli_read_options[3];
+extern const WshShellOption_t app_cli_action_options[3];
+extern const WshShellOption_t app_cli_watch_options[4];
+
 /* Values are borrowed argv pointers indexed by option ID, valid only on READY.
  * Absent options are NULL; flags point to their token, strings and enums to their
  * raw value. Handlers validate values before applying changes.

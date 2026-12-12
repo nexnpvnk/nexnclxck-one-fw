@@ -9,12 +9,6 @@
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_DATE, OPT_TIME, OPT_END };
 
-static const WshShellOption_t clock_read_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show RTC diagnostics, date and time")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
 static const WshShellOption_t clock_set_opts[] = {
     {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set date and time (both required)")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
@@ -163,7 +157,7 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
     );
 
     if (!app_clock_get(&datetime)) {
-        WSH_SHELL_PRINT_ERR("Failed to read RTC date and time\n");
+        WSH_SHELL_PRINT_ERR("RTC read failed\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
 
@@ -201,32 +195,32 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     date_text = values[OPT_DATE];
     time_text = values[OPT_TIME];
     if (date_text == NULL || time_text == NULL) {
-        WSH_SHELL_PRINT_WARN("Both --date and --time are required; see clock set --help\n");
+        WSH_SHELL_PRINT_WARN("--date and --time required\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
     if (!prv_parse_date(date_text, &datetime)) {
-        WSH_SHELL_PRINT_WARN("Invalid date format: expected YYYY-MM-DD\n");
+        WSH_SHELL_PRINT_WARN("Expected YYYY-MM-DD\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
     if (!prv_parse_time(time_text, &datetime)) {
-        WSH_SHELL_PRINT_WARN("Invalid time format: expected HH:MM:SS\n");
+        WSH_SHELL_PRINT_WARN("Expected HH:MM:SS\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     set_result = app_clock_set(&datetime);
     if (set_result == APP_CLOCK_SET_INVALID_DATETIME) {
-        WSH_SHELL_PRINT_WARN("Invalid date or time: years 2000..2099, time 00:00:00..23:59:59\n");
+        WSH_SHELL_PRINT_WARN("Invalid date/time. See clock set --help\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
     if (set_result != APP_CLOCK_SET_OK) {
-        WSH_SHELL_PRINT_ERR("Failed to write RTC date and time\n");
+        WSH_SHELL_PRINT_ERR("RTC write failed\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
 
     if (!app_clock_get(&datetime)) {
-        WSH_SHELL_PRINT_ERR("Clock was set but readback failed\n");
+        WSH_SHELL_PRINT_ERR("Clock set. Readback failed\n");
 
         return WSH_SHELL_RET_STATE_ERROR;
     }
@@ -251,9 +245,9 @@ static const WshShellCmd_t* const clock_subcommands[] = {&clock_set_cmd};
 const WshShellCmd_t app_cli_clock_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "clock",
-    .Descr = "RTC clock and calendar management",
-    .Options = clock_read_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(clock_read_opts),
+    .Descr = "RTC status, date and time",
+    .Options = app_cli_read_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
     .Handler = prv_read_handler,
     .SubCmds = clock_subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(clock_subcommands),

@@ -6,29 +6,10 @@
 
 #include "bsp_hv.h"
 
-enum { OPT_DEFAULT, OPT_HELP, OPT_WATCH, OPT_VOLTAGE, OPT_FREQUENCY, OPT_END };
-
-static const WshShellOption_t read_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show HV status")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_WATCH,
-     WSH_SHELL_OPT_WO_PARAM(
-         WSH_SHELL_OPT_ACCESS_READ,
-         "-w",
-         "--watch",
-         "Watch voltage, duty, PWM/ADC rates and faults once per second"
-     )},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
-static const WshShellOption_t control_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Change HV state")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
+enum { OPT_DEFAULT, OPT_HELP, OPT_VOLTAGE, OPT_FREQUENCY, OPT_END };
 
 static const WshShellOption_t set_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set HV voltage or PWM frequency")},
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more options")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
     {OPT_VOLTAGE, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-v", "--voltage", "170..220 V")},
     {OPT_FREQUENCY,
@@ -181,7 +162,7 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
 ) {
     app_hv_status_t status;
     app_cli_args_result_t args_result;
-    const char* values[OPT_END];
+    const char* values[APP_CLI_OPT_END];
 
     args_result = app_cli_collect_args(cmd, argc, argv, ctx, values, WSH_SHELL_ARR_LEN(values));
     if (args_result != APP_CLI_ARGS_READY) {
@@ -191,7 +172,7 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
         WSH_SHELL_PRINT_ERR("HV unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    if (values[OPT_WATCH] != NULL) {
+    if (values[APP_CLI_OPT_WATCH] != NULL) {
         last_samples = status.samples;
         app_cli_watch_start(&hv_watch);
         prv_print_watch_status(&status, "n/a");
@@ -230,7 +211,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     has_voltage = values[OPT_VOLTAGE] != NULL;
     has_frequency = values[OPT_FREQUENCY] != NULL;
     if (!has_voltage && !has_frequency) {
-        WSH_SHELL_PRINT_WARN("Specify --voltage or --frequency (or both); see hv set --help\n");
+        WSH_SHELL_PRINT_WARN("Missing option. See hv set --help\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (!app_cli_read_optional_decimal(
@@ -259,7 +240,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     if (!app_hv_get_status(&status)) {
-        WSH_SHELL_PRINT_ERR("Parameters updated, but HV status unavailable\n");
+        WSH_SHELL_PRINT_ERR("HV updated. Status unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
     WSH_SHELL_PRINT_INFO(
@@ -297,12 +278,12 @@ static WSH_SHELL_RET_STATE_t prv_control_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     if (enabled) {
-        WSH_SHELL_PRINT_INFO("HV enable requested; automatic retry enabled\n");
+        WSH_SHELL_PRINT_INFO("HV requested. Auto retry on\n");
     } else {
-        WSH_SHELL_PRINT_INFO("HV disabled; automatic retry disabled\n");
+        WSH_SHELL_PRINT_INFO("HV off. Auto retry off\n");
     }
     if (!app_hv_get_status(&status)) {
-        WSH_SHELL_PRINT_ERR("Request accepted, but HV status unavailable\n");
+        WSH_SHELL_PRINT_ERR("HV updated. Status unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
     WSH_SHELL_PRINT_SYS(
@@ -352,16 +333,16 @@ static const WshShellCmd_t on_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "on",
     .Descr = "Enable HV with automatic retry",
-    .Options = control_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(control_opts),
+    .Options = app_cli_action_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_action_options),
     .Handler = prv_on_handler,
 };
 static const WshShellCmd_t off_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "off",
     .Descr = "Disable HV and automatic retry",
-    .Options = control_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(control_opts),
+    .Options = app_cli_action_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_action_options),
     .Handler = prv_off_handler,
 };
 static const WshShellCmd_t set_cmd = {
@@ -381,9 +362,9 @@ static const WshShellCmd_t* const subcommands[] = {
 const WshShellCmd_t app_cli_hv_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "hv",
-    .Descr = "High voltage: status / watch / set / on / off",
-    .Options = read_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(read_opts),
+    .Descr = "HV control and status (-w includes ADC rate)",
+    .Options = app_cli_watch_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_watch_options),
     .Handler = prv_read_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),

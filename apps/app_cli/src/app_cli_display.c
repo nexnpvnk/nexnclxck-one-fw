@@ -10,42 +10,19 @@
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_BRIGHTNESS, OPT_REFRESH_RATE, OPT_BLANKING_TIME, OPT_END };
 
-static const WshShellOption_t read_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show display status and parameters")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
 static const WshShellOption_t set_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more display parameters")},
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more options")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
     {OPT_BRIGHTNESS,
-     WSH_SHELL_OPT_STR(
-         WSH_SHELL_OPT_ACCESS_WRITE,
-         "-b",
-         "--brightness",
-         "Display brightness (0..100%; digits and separators)"
-     )},
-    {OPT_REFRESH_RATE,
-     WSH_SHELL_OPT_STR(
-         WSH_SHELL_OPT_ACCESS_WRITE,
-         "-r",
-         "--refresh-rate",
-         "Full scan refresh rate in Hz (1..400; blanking time must fit the slot)"
-     )},
+     WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-b", "--brightness", "Digits and separators (0..100%)")},
+    {OPT_REFRESH_RATE, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-r", "--refresh-rate", "Full scan (1..400 Hz)")},
     {OPT_BLANKING_TIME,
      WSH_SHELL_OPT_STR(
          WSH_SHELL_OPT_ACCESS_WRITE,
          "-t",
          "--blanking-time",
-         "Anode blanking in us (0..65535; must be shorter than the slot)"
+         "Blanking (0..65535 us, shorter than slot)"
      )},
-    {OPT_END, WSH_SHELL_OPT_END()},
-};
-
-static const WshShellOption_t exercise_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Start a cathode exercise cycle")},
-    {OPT_HELP, WSH_SHELL_OPT_HELP()},
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
@@ -151,7 +128,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     refresh_rate_text = values[OPT_REFRESH_RATE];
     blanking_time_text = values[OPT_BLANKING_TIME];
     if (brightness_text == NULL && refresh_rate_text == NULL && blanking_time_text == NULL) {
-        WSH_SHELL_PRINT_WARN("Specify --brightness, --refresh-rate or --blanking-time; see display set --help\n");
+        WSH_SHELL_PRINT_WARN("Missing option. See display set --help\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (!app_cli_read_optional_decimal(brightness_text, "--brightness", 0U, 100U, &brightness) ||
@@ -175,21 +152,18 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     /* Validate the complete combination before changing any setting. */
     result = app_display_set_parameters(brightness_pm, refresh_rate_hz, blanking_time_us);
     if (result == NIXIE_INVALID_TIMING) {
-        WSH_SHELL_PRINT_WARN(
-            "Refresh-rate/blanking-time combination does not fit the scan slot or timer period; "
-            "settings unchanged\n"
-        );
+        WSH_SHELL_PRINT_WARN("Invalid slot or blanking. Settings unchanged\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (result == NIXIE_BUSY) {
-        WSH_SHELL_PRINT_WARN("A display frame is pending; settings unchanged, retry command\n");
+        WSH_SHELL_PRINT_WARN("Frame pending. Retry display set\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
     if (result != NIXIE_OK) {
-        WSH_SHELL_PRINT_ERR("Display parameters rejected: %s; settings unchanged\n", nixie_status_name(result));
+        WSH_SHELL_PRINT_ERR("Display unchanged: %s\n", nixie_status_name(result));
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    WSH_SHELL_PRINT_INFO("Display parameters accepted\n");
+    WSH_SHELL_PRINT_INFO("Display updated\n");
     return prv_print_status();
 }
 
@@ -226,10 +200,10 @@ static WSH_SHELL_RET_STATE_t prv_exercise_handler(
             WSH_SHELL_PRINT_INFO("Cathode exercise requested\n");
             return WSH_SHELL_RET_STATE_SUCCESS;
         case NIXIE_BUSY:
-            WSH_SHELL_PRINT_WARN("Cathode exercise or manual display control already active\n");
+            WSH_SHELL_PRINT_WARN("Exercise or manual mode active\n");
             return WSH_SHELL_RET_STATE_WARNING;
         default:
-            WSH_SHELL_PRINT_WARN("Cathode exercise requires an active display at nonzero brightness\n");
+            WSH_SHELL_PRINT_WARN("Exercise needs a lit display\n");
             return WSH_SHELL_RET_STATE_WARNING;
     }
 }
@@ -238,8 +212,8 @@ static const WshShellCmd_t exercise_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "exercise",
     .Descr = "Run cathode exercise once",
-    .Options = exercise_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(exercise_opts),
+    .Options = app_cli_action_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_action_options),
     .Handler = prv_exercise_handler,
 };
 
@@ -289,8 +263,8 @@ const WshShellCmd_t app_cli_display_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "display",
     .Descr = "Nixie display status and parameters",
-    .Options = read_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(read_opts),
+    .Options = app_cli_read_options,
+    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
     .Handler = prv_read_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),
