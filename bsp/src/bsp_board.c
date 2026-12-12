@@ -130,6 +130,17 @@ void bsp_board_init(void) {
     bsp_nixie_hw_init();
 }
 
+/**
+ * \brief           Consume the reset cause before starting the application
+ * \return          True after a supply reset
+ */
+bool bsp_board_take_power_on(void) {
+    bool power_on = (RCC->CSR & RCC_CSR_PORRSTF) != 0U;
+
+    RCC->CSR |= RCC_CSR_RMVF;
+    return power_on;
+}
+
 void bsp_board_get_uid(uint8_t uid[BSP_BOARD_UID_SIZE]) {
     const volatile uint32_t* src = (const volatile uint32_t*)UID_BASE;
 

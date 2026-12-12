@@ -7,6 +7,7 @@
 extern "C" {
 #endif
 
+bool app_input_reset_requested(void);
 bool app_input_init(void);
 void app_input_process(void);
 

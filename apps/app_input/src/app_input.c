@@ -4,6 +4,7 @@
 
 #include "app_ui.h"
 
+#include "bsp_board.h"
 #include "bsp_buttons.h"
 #include "bsp_time.h"
 
@@ -15,6 +16,7 @@
 static lwbtn_btn_t buttons[BSP_BUTTON_COUNT];
 static bool long_press_reported[BSP_BUTTON_COUNT];
 static uint32_t last_process_ms;
+static bool consume_fn;
 
 /* Translate board button identities into UI keys; GPIO and lwbtn stay private to input. */
 static const app_ui_key_t ui_keys[] = {
@@ -34,10 +36,35 @@ _Static_assert(sizeof(ui_keys) / sizeof(ui_keys[0]) == BSP_BUTTON_COUNT, "Map ev
  */
 static uint8_t prv_button_get_state(lwbtn_t* group, lwbtn_btn_t* button) {
     size_t idx = (size_t)(button - buttons);
+    uint8_t pressed = (uint8_t)((bsp_buttons_get_pressed_mask() >> idx) & 1U);
 
     (void)group;
 
-    return (uint8_t)((bsp_buttons_get_pressed_mask() >> idx) & 1U);
+    if (idx == BSP_BUTTON_LIGHT && consume_fn) {
+        consume_fn = pressed != 0U;
+        return 0U;
+    }
+    return pressed;
+}
+
+/**
+ * \brief           Check Fn once at power-up, before enabling the converter
+ * \return          True for a continuous ten-second hold
+ */
+bool app_input_reset_requested(void) {
+    uint32_t start = bsp_time_ms();
+
+    if (bsp_board_take_power_on()) {
+        while ((bsp_buttons_get_pressed_mask() & (1U << BSP_BUTTON_LIGHT)) != 0U) {
+            if ((uint32_t)(bsp_time_ms() - start) >= 10000U) {
+                consume_fn = true;
+                return true;
+            }
+        }
+    } else {
+        consume_fn = (bsp_buttons_get_pressed_mask() & (1U << BSP_BUTTON_LIGHT)) != 0U;
+    }
+    return false;
 }
 
 /**

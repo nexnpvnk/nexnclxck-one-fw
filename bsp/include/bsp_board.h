@@ -1,6 +1,7 @@
 #ifndef BSP_BOARD_H
 #define BSP_BOARD_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define BSP_BOARD_MCU_NAME "STM32F051R8T6"
@@ -10,6 +11,7 @@
  * Call after SystemClock_Config(), with SysTick running, before app_main().
  * RTC/UART startup failures use the firmware's Error_Handler(). */
 void bsp_board_init(void);
+bool bsp_board_take_power_on(void);
 
 void bsp_board_get_uid(uint8_t uid[BSP_BOARD_UID_SIZE]);
 

@@ -13,6 +13,7 @@
 
 #include "bsp_buzzer.h"
 #include "bsp_i2c.h"
+#include "bsp_settings.h"
 #include "bsp_time.h"
 #include "bsp_uart.h"
 
@@ -58,6 +59,7 @@ static bool prv_logger_init(void) {
 
 void app_main(void) {
     static WshShell_t shell;
+    bool reset = app_input_reset_requested();
 
     /* Bring up the console before optional peripherals. */
     if (!bsp_uart_init()) {
@@ -71,6 +73,14 @@ void app_main(void) {
         while (1) {}
     }
 
+    if (reset) {
+        reset = bsp_settings_erase();
+        if (reset) {
+            WSH_SHELL_PRINT_INFO("Settings reset\n");
+        } else {
+            WSH_SHELL_PRINT_ERR("Reset failed\n");
+        }
+    }
     (void)app_input_init();
     (void)bsp_buzzer_init();
     (void)app_light_init(app_display_profile()->led_count);
@@ -86,7 +96,7 @@ void app_main(void) {
 
     (void)bsp_i2c_init();
     if (!app_ui_is_night()) {
-        (void)app_sound_beep(2800U, 100U);
+        (void)app_sound_beep(2800U, reset ? 500U : 100U);
     }
 
     while (1) {
