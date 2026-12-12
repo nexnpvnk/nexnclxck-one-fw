@@ -5,6 +5,7 @@
 
 #include "app_cli_args.h"
 #include "app_light.h"
+#include "app_ui.h"
 #include "wsh_shell.h"
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_EFFECT, OPT_PRIMARY, OPT_SECONDARY, OPT_SPEED, OPT_BRIGHTNESS, OPT_END };
@@ -140,6 +141,7 @@ static WSH_SHELL_RET_STATE_t prv_reset_handler(
         WSH_SHELL_PRINT_ERR("Lighting unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
+    app_ui_request_save();
     WSH_SHELL_PRINT_INFO("Lighting reset\n");
     return prv_print_status();
 }
@@ -219,6 +221,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         WSH_SHELL_PRINT_ERR("Failed to apply lighting parameters\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
+    app_ui_request_save();
     WSH_SHELL_PRINT_INFO("Lighting updated\n");
     return prv_print_status();
 }

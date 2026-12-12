@@ -46,6 +46,8 @@ typedef struct {
 bool app_hv_init(void);
 /* True once this enable cycle has qualified, including subsequent regulation transients. */
 bool app_hv_process(void);
+/* Stop regulation across a Flash stall. Preserve the request and all latched faults. */
+void app_hv_pause_for_flash(void);
 bool app_hv_set_voltage(uint16_t voltage_v);
 /* Runtime PWM change; preserves target, PI state and requested enable state. */
 bool app_hv_set_frequency(uint32_t frequency_hz);

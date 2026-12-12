@@ -7,7 +7,9 @@
 #include "app_light.h"
 #include "app_sound.h"
 #include "app_ui_effects.h"
+#include "bsp_settings.h"
 #include "bsp_time.h"
+#include "bsp_ws2812.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -172,6 +174,21 @@ static const setting_range_t setting_ranges[SETTING_COUNT] = {
     [SETTING_NIGHT_AUTO] = {0U, 1U, 0U},
 };
 
+/* The first five options follow screen_t. Never store temporary brightness limits or previews. */
+typedef struct {
+    uint16_t options[SETTING_COUNT - SETTING_AUTO_TIME];
+    uint16_t brightness_pm;
+    int16_t ppm;
+    app_ui_effect_settings_t effects;
+    app_sound_settings_t sound;
+    ledfx_rgb_t primary;
+    ledfx_rgb_t secondary;
+    uint8_t effect;
+    uint8_t speed;
+    uint8_t brightness;
+} preferences_t;
+
+_Static_assert(sizeof(preferences_t) == 40U, "Settings must have a fixed layout without padding");
 _Static_assert(SETTING_NIGHT_ENABLED - SETTING_AUTO_TIME == SCREEN_COUNT, "One duration per screen");
 
 static uint16_t options[SETTING_COUNT - SETTING_AUTO_TIME] = {
@@ -185,6 +202,7 @@ static uint16_t options[SETTING_COUNT - SETTING_AUTO_TIME] = {
     [SETTING_NIGHT_DISPLAY - SETTING_AUTO_TIME] = 150U,
 };
 
+static bool save_pending;
 static bool night;
 static bool waking;
 static uint32_t wake_ms;
@@ -305,6 +323,74 @@ static nixie_status_t prv_validate_layout(
 }
 
 /**
+ * \brief           Apply the saved day preferences before the first illuminated frame
+ */
+static void prv_restore(void) {
+    preferences_t saved;
+    const nixie_timing_t* timing = &app_display_profile()->timing;
+    bool found = bsp_settings_read(&saved, sizeof(saved));
+
+    (void)app_clock_calibrate(found ? saved.ppm : 0);
+    if (!found) {
+        return;
+    }
+    memcpy(options, saved.options, sizeof(options));
+    (void)app_display_set_parameters(saved.brightness_pm, timing->refresh_rate_hz, timing->blanking_time_us);
+    (void)app_ui_set_effect_settings(&saved.effects);
+    (void)app_light_set_effect((ledfx_effect_t)saved.effect);
+    (void)app_light_set_colors(saved.primary, saved.secondary);
+    (void)app_light_set_speed(saved.speed);
+    (void)app_light_set_brightness(saved.brightness);
+    (void)app_sound_set_settings(&saved.sound);
+}
+
+/**
+ * \brief           Queue one write after an accepted change from the UI or console
+ */
+void app_ui_request_save(void) {
+    save_pending = true;
+}
+
+/**
+ * \brief           Save committed values when no lighting DMA transfer needs service
+ * \return          False on a failed snapshot or Flash write
+ */
+bool app_ui_save_pending(void) {
+    preferences_t saved;
+    preferences_t previous;
+    app_light_status_t light;
+    app_display_status_t display;
+
+    if (!save_pending || bsp_ws2812_is_busy()) {
+        return true;
+    }
+    save_pending = false;
+    if (!initialized ||
+        !app_display_get_status(&display) ||
+        !app_light_get_status(&light) ||
+        !app_sound_get_settings(&saved.sound)) {
+        return false;
+    }
+    memcpy(saved.options, options, sizeof(options));
+    saved.brightness_pm = display.brightness_pm;
+    saved.ppm = app_clock_calibration();
+    saved.effects = app_ui_get_effect_settings();
+    saved.effect = (uint8_t)light.effect;
+    saved.primary = light.primary;
+    saved.secondary = light.secondary;
+    saved.speed = light.speed;
+    saved.brightness = light.brightness;
+    if (bsp_settings_read(&previous, sizeof(previous)) && memcmp(&previous, &saved, sizeof(saved)) == 0) {
+        return true;
+    }
+
+    /* Single-bank Flash stalls instruction fetch, including the ADC and scan ISRs. */
+    app_hv_pause_for_flash();
+    (void)app_display_process(false);
+    return bsp_settings_write(&saved, sizeof(saved));
+}
+
+/**
  * \brief           Report the scheduled quiet interval, including temporary wake
  * \return          True when application sounds should be suppressed
  */
@@ -376,6 +462,7 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
             ++digit_dot_count;
         }
     }
+    prv_restore();
     if (app_clock_get(&time)) {
         prv_schedule(&time, screen_started_ms);
     }
@@ -853,6 +940,15 @@ static void prv_menu_commit(uint32_t now) {
     menu.direction = 0;
     menu.saving = result == NIXIE_BUSY;
     if (result == NIXIE_OK) {
+        setting_id_t id = prv_menu_setting();
+
+        if (menu.changed &&
+            !prv_menu_is_calendar() &&
+            id != SETTING_VOLTAGE &&
+            id != SETTING_DISPLAY_REFRESH &&
+            id != SETTING_DISPLAY_BLANKING) {
+            app_ui_request_save();
+        }
         prv_menu_leave_editor(now, menu.changed);
     } else if (result != NIXIE_BUSY) {
         menu.error = true;

@@ -163,6 +163,9 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         WSH_SHELL_PRINT_ERR("Display unchanged: %s\n", nixie_status_name(result));
         return WSH_SHELL_RET_STATE_ERROR;
     }
+    if (brightness_pm != current.brightness_pm) {
+        app_ui_request_save();
+    }
     WSH_SHELL_PRINT_INFO("Display updated\n");
     return prv_print_status();
 }
@@ -238,6 +241,7 @@ static WSH_SHELL_RET_STATE_t prv_effect_handler(
         if (!app_ui_set_effect_settings(&settings)) {
             return WSH_SHELL_RET_STATE_ERR_PARAM;
         }
+        app_ui_request_save();
     }
     WSH_SHELL_PRINT_SYS(
         "Mode: %s | Points: %s | Exercise: %s\n",

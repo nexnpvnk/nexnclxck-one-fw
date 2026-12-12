@@ -16,7 +16,7 @@ extern "C" {
 typedef struct {
     uint32_t overflows;   /*!< Ring writes rejected for lack of space */
     uint32_t uart_errors; /*!< UART error events */
-    uint32_t dma_errors;  /*!< RX DMA transfer errors */
+    uint32_t dma_errors;  /*!< RX DMA errors or ambiguous buffer wraps */
 } bsp_uart_rx_stats_t;
 
 bool bsp_uart_init(void);

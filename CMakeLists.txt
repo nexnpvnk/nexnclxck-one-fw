@@ -45,9 +45,11 @@ add_executable(${CMAKE_PROJECT_NAME})
 
 target_link_options(${CMAKE_PROJECT_NAME}
     PRIVATE
+        "-Wl,-T,${CMAKE_CURRENT_SOURCE_DIR}/cmake/settings.ld"
         -Wl,-u,_fstat
         -Wl,-u,_isatty
 )
+set_property(TARGET ${CMAKE_PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/settings.ld")
 
 #
 # Platform / vendor

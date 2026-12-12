@@ -11,6 +11,7 @@ target_sources(bsp
         src/bsp_stdio.c
         src/bsp_i2c.c
         src/bsp_time.c
+        src/bsp_settings.c
         src/bsp_rtc.c
         src/bsp_buzzer.c
         src/bsp_buttons.c

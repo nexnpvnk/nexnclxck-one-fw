@@ -77,6 +77,9 @@ bool app_ui_set_effect_settings(const app_ui_effect_settings_t* settings);
  * upper-board profile. A failed initialization disables UI; issue may be NULL. */
 nixie_status_t app_ui_init(nixie_issue_t* issue);
 bool app_ui_is_night(void);
+void app_ui_request_save(void);
+/* Call outside display rendering, before the next HV service pass. */
+bool app_ui_save_pending(void);
 /* Foreground-only. can_render is the illumination state from app_display_process().
  * False suppresses normal rendering and clears any interrupted exercise frame.
  * A transient RTC read failure retains ordinary accepted content. */

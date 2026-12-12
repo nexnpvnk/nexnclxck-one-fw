@@ -5,6 +5,7 @@
 
 #include "app_cli_args.h"
 #include "app_sound.h"
+#include "app_ui.h"
 #include "bsp_buzzer.h"
 #include "wsh_shell.h"
 
@@ -110,6 +111,9 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     if (has_volume && !bsp_buzzer_set_volume((uint8_t)volume)) {
         WSH_SHELL_PRINT_ERR("Failed to set buzzer volume\n");
         return WSH_SHELL_RET_STATE_ERROR;
+    }
+    if (has_volume) {
+        app_ui_request_save();
     }
     WSH_SHELL_PRINT_INFO("Buzzer updated\n");
     return prv_print_status();

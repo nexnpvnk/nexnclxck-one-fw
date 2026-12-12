@@ -129,7 +129,10 @@ static void prv_rx_service(void) {
     uint32_t before = DMA1->ISR;
     uint32_t remaining = DMA1_Channel5->CNDTR;
     uint32_t flags = DMA1->ISR;
-    bool dma_error = (flags & DMA_ISR_TEIF5) != 0U;
+    /* A Flash erase can delay both DMA boundaries until the same IRQ. The
+     * remaining count cannot distinguish that span from multiple full laps. */
+    uint32_t boundaries = DMA_ISR_HTIF5 | DMA_ISR_TCIF5;
+    bool dma_error = (flags & DMA_ISR_TEIF5) != 0U || (flags & boundaries) == boundaries;
     bool uart_error = (USART1->ISR & UART_RX_ERRORS) != 0U;
     if (((before ^ flags) & DMA_ISR_TCIF5) != 0U) {
         remaining = DMA1_Channel5->CNDTR;

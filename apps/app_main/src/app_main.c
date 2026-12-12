@@ -106,5 +106,8 @@ void app_main(void) {
 #else
         shell_process(&shell, NULL);
 #endif /* APP_CLI_DEVICE_COMMANDS */
+        if (!app_ui_save_pending()) {
+            WSH_SHELL_PRINT_ERR("Settings not saved\n");
+        }
     }
 }

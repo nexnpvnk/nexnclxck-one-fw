@@ -285,6 +285,20 @@ bool app_hv_process(void) {
     return false;
 }
 
+/**
+ * \brief           Quiesce PWM until a new sample and the next foreground start
+ */
+void app_hv_pause_for_flash(void) {
+    if (hv.state == APP_HV_RUNNING || hv.state == APP_HV_STARTING) {
+        (void)app_hv_set_enabled(false);
+        hv.requested_enabled = true;
+        if (hv.state == APP_HV_OFF) {
+            hv.last_attempt_ms = bsp_time_ms() - HV_RETRY_DELAY_MS;
+        }
+        hv.have_sample = false;
+    }
+}
+
 bool app_hv_set_voltage(uint16_t voltage_v) {
     if (!hv.initialized || voltage_v < APP_HV_MIN_VOLTAGE_V || voltage_v > APP_HV_MAX_VOLTAGE_V) {
         return false;
