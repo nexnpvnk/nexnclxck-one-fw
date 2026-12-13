@@ -20,7 +20,8 @@ describes the layout. Supply the actual board wiring when defining a Base profil
 
 - [Owner guide](docs/product/README.md) covers time setting, [menu codes](docs/product/settings.md) and factory reset.
 - [Firmware](docs/firmware/README.md) covers architecture, hardware, settings and the [UART console](docs/firmware/cli.md).
-- [MCU Template](docs/template/README.md) covers reusable project structure, the build system and C style.
+- [MCU Template](docs/template/README.md) covers project structure, builds, C style,
+  [versioning and Conventional Commits](docs/template/versioning.md).
 
 ## Build
 

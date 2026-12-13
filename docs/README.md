@@ -28,6 +28,7 @@
 что потребуется изменить при переносе на другую плату.
 
 - [Сборка, зависимости и цели OpenOCD](template/build-system.md)
+- [Версии прошивки, Conventional Commits и выпуск](template/versioning.md)
 - [Правила C и настройка инструментов](template/coding-style.md)
 
 ## Куда добавлять новые материалы

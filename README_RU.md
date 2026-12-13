@@ -21,7 +21,8 @@
 
 - [Владельцу часов](docs/product/README.md) — установка времени, [коды меню](docs/product/settings.md) и сброс настроек.
 - [Прошивка](docs/firmware/README.md) — архитектура, периферия, хранение настроек и [консоль UART](docs/firmware/cli.md).
-- [MCU Template](docs/template/README.md) — структура проекта, система сборки и стиль C.
+- [MCU Template](docs/template/README.md) — структура проекта, сборка, стиль C,
+  [версии и правила коммитов](docs/template/versioning.md).
 
 ## Сборка
 
