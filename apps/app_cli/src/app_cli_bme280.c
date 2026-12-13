@@ -3,29 +3,46 @@
 #include "app_cli.h"
 #include "app_cli_args.h"
 
+enum { OPT_DEFAULT, OPT_HELP, OPT_WATCH, OPT_END };
+
+static const WshShellOption_t options[] = {
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
+    {OPT_HELP, WSH_SHELL_OPT_HELP()},
+    {OPT_WATCH, WSH_SHELL_OPT_WO_PARAM(WSH_SHELL_OPT_ACCESS_READ, "-w", "--watch", "Update every second")},
+    {OPT_END, WSH_SHELL_OPT_END()},
+};
+
 /**
  * \brief           Print the latest saved sensor readings
+ * \param[in]       compact: Use a single line for monitor updates
  * \return          `true` if a sample was printed, otherwise `false`.
  */
-static bool prv_print_readings(void) {
+static bool prv_print_readings(bool compact) {
     app_bme280_readings_t readings;
+    uint32_t magnitude;
+    uint32_t pressure_mmhg;
+    uint32_t humidity_centi;
+    int32_t temperature_centi;
+
     if (!app_bme280_get(&readings)) {
         return false;
     }
-
-    int32_t temperature_centi = readings.temperature_centi_c;
-    uint32_t magnitude = temperature_centi < 0 ? 0U - (uint32_t)temperature_centi : (uint32_t)temperature_centi;
+    temperature_centi = readings.temperature_centi_c;
+    magnitude = temperature_centi < 0 ? 0U - (uint32_t)temperature_centi : (uint32_t)temperature_centi;
     /* Round Pa * 100 to integer mmHg, matching the display. */
-    uint32_t pressure_mmhg = (readings.pressure_centi_pa * 10U + 66661U) / 133322U;
-    uint32_t humidity_centi = readings.humidity_centi_percent;
+    pressure_mmhg = (readings.pressure_centi_pa * 10U + 66661U) / 133322U;
+    humidity_centi = readings.humidity_centi_percent;
     WSH_SHELL_PRINT_SYS(
-        "BME280 | T: %s%lu.%02lu C | P: %lu mmHg | RH: %lu.%02lu %%\n",
+        "%s%s%lu.%02lu C%s%lu.%02lu %%%s%lu mmHg\n",
+        compact ? "T: " : "Temperature  : ",
         temperature_centi < 0 ? "-" : "",
         (unsigned long)(magnitude / 100U),
         (unsigned long)(magnitude % 100U),
-        (unsigned long)pressure_mmhg,
+        compact ? " | RH: " : "\nHumidity     : ",
         (unsigned long)(humidity_centi / 100U),
-        (unsigned long)(humidity_centi % 100U)
+        (unsigned long)(humidity_centi % 100U),
+        compact ? " | P: " : "\nPressure     : ",
+        (unsigned long)pressure_mmhg
     );
     return true;
 }
@@ -37,7 +54,7 @@ static bool prv_print_readings(void) {
  */
 static app_cli_watch_result_t prv_watch_update(uint32_t elapsed_ms) {
     (void)elapsed_ms;
-    return prv_print_readings() ? APP_CLI_WATCH_PRINTED : APP_CLI_WATCH_WAITING;
+    return prv_print_readings(true) ? APP_CLI_WATCH_PRINTED : APP_CLI_WATCH_WAITING;
 }
 
 static const app_cli_watch_t bme280_watch = {
@@ -53,25 +70,25 @@ static const app_cli_watch_t bme280_watch = {
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t prv_read_handler(
+static WSH_SHELL_RET_STATE_t prv_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
     void* ctx
 ) {
     app_cli_args_result_t args_result;
-    const char* values[APP_CLI_OPT_END];
+    const char* values[OPT_END];
 
     args_result = app_cli_collect_args(cmd, argc, argv, ctx, values, WSH_SHELL_ARR_LEN(values));
     if (args_result != APP_CLI_ARGS_READY) {
         return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
-    if (values[APP_CLI_OPT_WATCH] != NULL) {
+    if (values[OPT_WATCH] != NULL) {
         app_cli_watch_start(&bme280_watch);
     }
-    if (!prv_print_readings()) {
-        WSH_SHELL_PRINT_WARN("BME280: readings unavailable\n");
+    if (!prv_print_readings(values[OPT_WATCH] != NULL)) {
+        WSH_SHELL_PRINT_WARN("BME280 readings unavailable\n");
     }
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
@@ -79,8 +96,8 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
 const WshShellCmd_t app_cli_bme280_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_LOW_LEVEL,
     .Name = "bme280",
-    .Descr = "Temperature, pressure and humidity",
-    .Options = app_cli_watch_options,
-    .OptNum = WSH_SHELL_ARR_LEN(app_cli_watch_options),
-    .Handler = prv_read_handler,
+    .Descr = "Show or monitor temperature, humidity and pressure",
+    .Options = options,
+    .OptNum = WSH_SHELL_ARR_LEN(options),
+    .Handler = prv_handler,
 };

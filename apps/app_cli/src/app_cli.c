@@ -33,15 +33,6 @@ const WshShellOption_t app_cli_action_options[] = {
     {APP_CLI_OPT_END, WSH_SHELL_OPT_END()},
 };
 
-#if APP_CLI_DEVICE_COMMANDS
-const WshShellOption_t app_cli_watch_options[] = {
-    {APP_CLI_OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
-    {APP_CLI_OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {APP_CLI_OPT_WATCH, WSH_SHELL_OPT_WO_PARAM(WSH_SHELL_OPT_ACCESS_READ, "-w", "--watch", "Update every second")},
-    {APP_CLI_OPT_END, WSH_SHELL_OPT_END()},
-};
-#endif /* APP_CLI_DEVICE_COMMANDS */
-
 /**
  * \brief           Report receive losses detected by the console transport
  * \param[in]       cmd: Command descriptor
@@ -64,7 +55,9 @@ static WSH_SHELL_RET_STATE_t prv_uart_handler(
     }
     stats = bsp_uart_rx_stats();
     WSH_SHELL_PRINT_SYS(
-        "RX errors | Ring full %lu | UART %lu | DMA %lu\n",
+        "RX overflows : %lu\n"
+        "UART errors  : %lu\n"
+        "DMA errors   : %lu\n",
         (unsigned long)stats.overflows,
         (unsigned long)stats.uart_errors,
         (unsigned long)stats.dma_errors
@@ -75,7 +68,7 @@ static WSH_SHELL_RET_STATE_t prv_uart_handler(
 static const WshShellCmd_t uart_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_LOW_LEVEL,
     .Name = "uart",
-    .Descr = "RX errors since boot",
+    .Descr = "Show UART receive errors since boot",
     .Options = app_cli_read_options,
     .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
     .Handler = prv_uart_handler,
@@ -158,11 +151,11 @@ void app_cli_process(const WshShell_t* shell) {
         case APP_CLI_WATCH_PRINTED:
             break;
         case APP_CLI_WATCH_WAITING:
-            WSH_SHELL_PRINT_WARN("%s: readings unavailable\n", watch.source->name);
+            WSH_SHELL_PRINT_WARN("%s readings unavailable\n", watch.source->name);
             break;
         case APP_CLI_WATCH_UNAVAILABLE:
         default:
-            WSH_SHELL_PRINT_ERR("%s monitor stopped: status unavailable\n", watch.source->name);
+            WSH_SHELL_PRINT_ERR("%s monitor stopped. Status unavailable\n", watch.source->name);
             watch.source = NULL;
             break;
     }
@@ -242,6 +235,10 @@ app_cli_args_result_t app_cli_collect_args(
             case WSH_SHELL_OPTION_NO:
                 break;
             case WSH_SHELL_OPTION_HELP:
+                if (help) {
+                    WSH_SHELL_PRINT_WARN("%s may only be specified once\n", opt.Option->LongName);
+                    return APP_CLI_ARGS_ERROR;
+                }
                 help = true;
                 break;
             case WSH_SHELL_OPTION_STR:
@@ -251,7 +248,7 @@ app_cli_args_result_t app_cli_collect_args(
                     return APP_CLI_ARGS_ERROR;
                 }
                 if (values[opt.Option->ID] != NULL) {
-                    WSH_SHELL_PRINT_WARN("Specify %s only once\n", opt.Option->LongName);
+                    WSH_SHELL_PRINT_WARN("%s may only be specified once\n", opt.Option->LongName);
                     return APP_CLI_ARGS_ERROR;
                 }
                 /* ParseOpt already checked argument availability and access rights. */
@@ -273,32 +270,59 @@ app_cli_args_result_t app_cli_collect_args(
 }
 
 /**
- * \brief           Resolve a shell enum option using its existing list of values
- * \param[in]       choices: Shell option descriptor containing the allowed values.
- * \param[in]       text: Option value or NULL for an omitted option.
- * \param[in]       current: Value to retain when the option is omitted.
- * \return          Choice index, or UINT8_MAX for an invalid or unrepresentable value.
+ * \brief           Resolve an optional choice using the same metadata as help and completion
+ * \param[in]       option: Enum option descriptor
+ * \param[in]       text: Argument or NULL if omitted
+ * \param[out]      value: Choice index, unchanged if omitted or invalid
+ * \return          True for an omitted or recognized choice
  */
-uint8_t app_cli_enum_index(const WshShellOptionEnum_t* choices, const char* text, uint8_t current) {
+bool app_cli_read_optional_enum(const WshShellOption_t* option, const char* text, uint8_t* value) {
     if (text == NULL) {
-        return current;
+        return true;
     }
-    for (size_t idx = 0U; idx < choices->Count; ++idx) {
-        if (strcmp(choices->Values[idx], text) == 0) {
-            return idx < UINT8_MAX ? (uint8_t)idx : UINT8_MAX;
+    for (size_t idx = 0U; idx < option->Enum->Count && idx < UINT8_MAX; ++idx) {
+        if (strcmp(option->Enum->Values[idx], text) == 0) {
+            *value = (uint8_t)idx;
+            return true;
         }
     }
-    return UINT8_MAX;
+    WSH_SHELL_PRINT_WARN("Invalid %s value '%s'\n", option->LongName, text);
+    return false;
 }
 
 /**
- * \brief           Read an optional decimal argument and report invalid input
- * \param[in]       text: Argument text, or `NULL` if the option was omitted.
- * \param[in]       option: Non-null option name reported in diagnostics.
- * \param[in]       minimum: Smallest permitted value.
- * \param[in]       maximum: Largest permitted value.
- * \param[out]      value: Non-null destination, left unchanged if omitted or invalid.
- * \return          `true` if the option is absent or valid, otherwise `false`.
+ * \brief           Parse unsigned decimal digits without accepting signs, prefixes or overflow
+ * \param[in]       text: Non-null string of decimal digits
+ * \param[in]       maximum: Largest permitted magnitude
+ * \param[out]      value: Parsed magnitude on success
+ * \return          True for a nonempty string within the limit
+ */
+bool app_cli_parse_decimal(const char* text, uint32_t maximum, uint32_t* value) {
+    uint32_t parsed = 0U;
+    uint32_t cutoff = maximum / 10U;
+    uint32_t last_digit = maximum % 10U;
+
+    do {
+        uint32_t digit = (uint32_t)(*text - '0');
+
+        if (digit > 9U || parsed > cutoff || (parsed == cutoff && digit > last_digit)) {
+            return false;
+        }
+        parsed = parsed * 10U + digit;
+        ++text;
+    } while (*text != '\0');
+    *value = parsed;
+    return true;
+}
+
+/**
+ * \brief           Validate an optional decimal argument and report its accepted range
+ * \param[in]       text: Argument or NULL if omitted
+ * \param[in]       option: Option name reported in diagnostics
+ * \param[in]       minimum: Smallest permitted value
+ * \param[in]       maximum: Largest permitted value
+ * \param[out]      value: Destination, unchanged if omitted or invalid
+ * \return          True for an omitted or valid argument
  */
 bool app_cli_read_optional_decimal(
     const char* text,
@@ -307,34 +331,13 @@ bool app_cli_read_optional_decimal(
     uint32_t maximum,
     uint32_t* value
 ) {
-    uint32_t parsed = 0U;
-    uint32_t cutoff;
-    uint32_t last_digit;
-    bool too_large = false;
+    uint32_t parsed;
 
     if (text == NULL) {
         return true;
     }
-    cutoff = maximum / 10U;
-    last_digit = maximum % 10U;
-    do {
-        uint32_t digit = (uint32_t)(*text - '0');
-
-        if (digit > 9U) {
-            WSH_SHELL_PRINT_WARN("%s: expected an unsigned decimal integer\n", option);
-            return false;
-        }
-        if (too_large || parsed > cutoff || (parsed == cutoff && digit > last_digit)) {
-            /* Keep checking syntax even after the value exceeds the limit. */
-            too_large = true;
-        } else {
-            parsed = parsed * 10U + digit;
-        }
-        ++text;
-    } while (*text != '\0');
-
-    if (too_large || parsed < minimum) {
-        WSH_SHELL_PRINT_WARN("%s: expected %lu..%lu\n", option, (unsigned long)minimum, (unsigned long)maximum);
+    if (!app_cli_parse_decimal(text, maximum, &parsed) || parsed < minimum) {
+        WSH_SHELL_PRINT_WARN("%s expects %lu..%lu\n", option, (unsigned long)minimum, (unsigned long)maximum);
         return false;
     }
     *value = parsed;

@@ -10,19 +10,19 @@
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_DATE, OPT_TIME, OPT_PPM, OPT_ERROR, OPT_DAYS, OPT_END };
 
-static const WshShellOption_t clock_set_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Date + time, ppm, or error + days")},
+static const WshShellOption_t options[] = {
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
     {OPT_DATE, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-d", "--date", "Date YYYY-MM-DD (2000..2099)")},
-    {OPT_TIME, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-t", "--time", "Time HH:MM:SS (00:00:00..23:59:59)")},
-    {OPT_PPM, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-p", "--ppm", "-487..488, 0 resets")},
+    {OPT_TIME, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-t", "--time", "Time HH:MM:SS (24 h)")},
+    {OPT_PPM, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-p", "--ppm", "RTC trim (-487..488 ppm, 0 resets)")},
     {OPT_ERROR, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-e", "--error", "Seconds gained (+) or lost (-)")},
     {OPT_DAYS, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-n", "--days", "Elapsed days (1..9999)")},
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
 static const char* const clock_weekday_names[] = {
-    "???",
+    "n/a",
     "Mon",
     "Tue",
     "Wed",
@@ -110,71 +110,49 @@ static bool prv_parse_time(const char* str, app_clock_datetime_t* datetime) {
     return true;
 }
 
-static void prv_print_datetime(const app_clock_datetime_t* datetime) {
-
-    const char* weekday = "???";
-
-    if ((datetime->weekday >= APP_CLOCK_WEEKDAY_MONDAY) && (datetime->weekday <= APP_CLOCK_WEEKDAY_SUNDAY)) {
-        weekday = clock_weekday_names[datetime->weekday];
-    }
-
-    WSH_SHELL_PRINT_SYS(
-        "%s %04u-%02u-%02u %02u:%02u:%02u\n",
-        weekday,
-        (unsigned)datetime->year,
-        (unsigned)datetime->month,
-        (unsigned)datetime->day,
-        (unsigned)datetime->hour,
-        (unsigned)datetime->minute,
-        (unsigned)datetime->second
-    );
-}
-
 /**
- * \brief           Show RTC status and date/time after validating command syntax
- * \param[in]       cmd: Command descriptor
- * \param[in]       argc: Argument count
- * \param[in]       argv: Argument vector
- * \param[in]       ctx: Shell context
+ * \brief           Show the RTC source, calendar and programmed trim after a read or update
+ * \param[in]       updated: Whether a calendar or trim change already succeeded
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t prv_read_handler(
-    const WshShellCmd_t* cmd,
-    WshShell_Size_t argc,
-    const WshShell_Char_t* argv[],
-    void* ctx
-) {
-    app_clock_status_t status;
+static WSH_SHELL_RET_STATE_t prv_print_status(bool updated) {
+    app_clock_status_t status = app_clock_get_status();
     app_clock_datetime_t datetime;
-    app_cli_args_result_t args_result = app_cli_collect_args(cmd, argc, argv, ctx, NULL, 0U);
-    int16_t trim;
+    int16_t trim = app_clock_calibration();
+    const char* weekday = clock_weekday_names[0];
+    bool available = app_clock_get(&datetime);
 
-    if (args_result != APP_CLI_ARGS_READY) {
-        return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-
-    status = app_clock_get_status();
-    trim = app_clock_calibration();
     WSH_SHELL_PRINT_SYS(
-        "RTC      : %s\n"
-        "SOURCE   : %s\n"
-        "Trim     : %d ppm\n",
+        "RTC          : %s\n"
+        "Source       : %s\n",
         status.rtc_ready ? "ready" : "not ready",
-        status.source_ready ? "ready" : "not ready",
-        (int)trim
+        status.source_ready ? "LSE" : "LSE (not ready)"
     );
+    if (available) {
+        if (datetime.weekday >= APP_CLOCK_WEEKDAY_MONDAY && datetime.weekday <= APP_CLOCK_WEEKDAY_SUNDAY) {
+            weekday = clock_weekday_names[datetime.weekday];
+        }
+        WSH_SHELL_PRINT_SYS(
+            "Date         : %04u-%02u-%02u\n"
+            "Time         : %02u:%02u:%02u\n"
+            "Weekday      : %s\n",
+            (unsigned)datetime.year,
+            (unsigned)datetime.month,
+            (unsigned)datetime.day,
+            (unsigned)datetime.hour,
+            (unsigned)datetime.minute,
+            (unsigned)datetime.second,
+            weekday
+        );
+    }
+    WSH_SHELL_PRINT_SYS("Trim         : %d ppm\n", (int)trim);
     if (trim != status.trim_target_ppm) {
         WSH_SHELL_PRINT_WARN("Trim target %d ppm not applied\n", (int)status.trim_target_ppm);
     }
-
-    if (!app_clock_get(&datetime)) {
-        WSH_SHELL_PRINT_ERR("RTC read failed\n");
+    if (!available) {
+        WSH_SHELL_PRINT_ERR("%sRTC read failed\n", updated ? "Change applied. " : "");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-
-    WSH_SHELL_PRINT_SYS("Date/Time: ");
-    prv_print_datetime(&datetime);
-
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
 
@@ -193,13 +171,21 @@ static WSH_SHELL_RET_STATE_t prv_calibrate(const char* values[]) {
     if (text == NULL ||
         (absolute && (values[OPT_ERROR] != NULL || values[OPT_DAYS] != NULL)) ||
         (!absolute && values[OPT_DAYS] == NULL)) {
+        WSH_SHELL_PRINT_WARN("Use --ppm alone or --error with --days\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (!app_cli_read_optional_decimal(text + (*text == '-' || *text == '+'), "magnitude", 0U, 999999U, &magnitude) ||
-        !app_cli_read_optional_decimal(values[OPT_DAYS], "--days", 1U, 9999U, &days)) {
+    if (!app_cli_parse_decimal(text + (*text == '-' || *text == '+'), 999999U, &magnitude)) {
+        WSH_SHELL_PRINT_WARN(
+            "%s expects %s\n",
+            absolute ? "--ppm" : "--error",
+            absolute ? "-487..488" : "-999999..999999"
+        );
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (!absolute) {
+        if (!app_cli_read_optional_decimal(values[OPT_DAYS], "--days", 1U, 9999U, &days)) {
+            return WSH_SHELL_RET_STATE_ERR_PARAM;
+        }
         /* 1e6 / 86400 = 625 / 54. Round the magnitude before assigning the sign. */
         magnitude = (magnitude * 625U + days * 27U) / (days * 54U);
     }
@@ -207,24 +193,27 @@ static WSH_SHELL_RET_STATE_t prv_calibrate(const char* values[]) {
     if (!absolute) {
         ppm = app_clock_calibration() - ppm;
     }
+    if (ppm < -487 || ppm > 488) {
+        WSH_SHELL_PRINT_WARN("%s\n", absolute ? "--ppm expects -487..488" : "Calculated trim outside -487..488 ppm");
+        return WSH_SHELL_RET_STATE_ERR_PARAM;
+    }
     if (!app_clock_calibrate(ppm)) {
-        WSH_SHELL_PRINT_ERR("RTC busy or trim outside -487..488 ppm\n");
+        WSH_SHELL_PRINT_ERR("RTC calibration failed\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
     app_ui_request_save();
-    WSH_SHELL_PRINT_INFO("Trim %d ppm\n", (int)ppm);
-    return WSH_SHELL_RET_STATE_SUCCESS;
+    return prv_print_status(true);
 }
 
 /**
- * \brief           Validate the complete date/time before updating the RTC
+ * \brief           Read the clock or apply one complete calendar or calibration request
  * \param[in]       cmd: Command descriptor
  * \param[in]       argc: Argument count
  * \param[in]       argv: Argument vector
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t prv_set_handler(
+static WSH_SHELL_RET_STATE_t prv_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -241,28 +230,35 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     if (args_result != APP_CLI_ARGS_READY) {
         return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
+    if (argc == 1U) {
+        return prv_print_status(false);
+    }
     date_text = values[OPT_DATE];
     time_text = values[OPT_TIME];
     if (values[OPT_PPM] != NULL || values[OPT_ERROR] != NULL || values[OPT_DAYS] != NULL) {
-        return date_text == NULL && time_text == NULL ? prv_calibrate(values) : WSH_SHELL_RET_STATE_ERR_PARAM;
+        if (date_text != NULL || time_text != NULL) {
+            WSH_SHELL_PRINT_WARN("Use calendar and trim options separately\n");
+            return WSH_SHELL_RET_STATE_ERR_PARAM;
+        }
+        return prv_calibrate(values);
     }
     if (date_text == NULL || time_text == NULL) {
-        WSH_SHELL_PRINT_WARN("--date and --time required\n");
+        WSH_SHELL_PRINT_WARN("--date and --time must be specified together\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
     if (!prv_parse_date(date_text, &datetime)) {
-        WSH_SHELL_PRINT_WARN("Expected YYYY-MM-DD\n");
+        WSH_SHELL_PRINT_WARN("--date expects YYYY-MM-DD\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
     if (!prv_parse_time(time_text, &datetime)) {
-        WSH_SHELL_PRINT_WARN("Expected HH:MM:SS\n");
+        WSH_SHELL_PRINT_WARN("--time expects HH:MM:SS\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     set_result = app_clock_set(&datetime);
     if (set_result == APP_CLOCK_SET_INVALID_DATETIME) {
-        WSH_SHELL_PRINT_WARN("Invalid date/time. See clock set --help\n");
+        WSH_SHELL_PRINT_WARN("Invalid calendar date or time\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
@@ -271,36 +267,14 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
 
-    if (!app_clock_get(&datetime)) {
-        WSH_SHELL_PRINT_ERR("Clock set. Readback failed\n");
-
-        return WSH_SHELL_RET_STATE_ERROR;
-    }
-
-    WSH_SHELL_PRINT_INFO("Clock updated\n");
-    prv_print_datetime(&datetime);
-
-    return WSH_SHELL_RET_STATE_SUCCESS;
+    return prv_print_status(true);
 }
-
-static const WshShellCmd_t clock_set_cmd = {
-    .Groups = WSH_SHELL_CMD_GROUP_USER,
-    .Name = "set",
-    .Descr = "Set calendar or RTC trim",
-    .Options = clock_set_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(clock_set_opts),
-    .Handler = prv_set_handler,
-};
-
-static const WshShellCmd_t* const clock_subcommands[] = {&clock_set_cmd};
 
 const WshShellCmd_t app_cli_clock_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "clock",
-    .Descr = "RTC status, date and time",
-    .Options = app_cli_read_options,
-    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
-    .Handler = prv_read_handler,
-    .SubCmds = clock_subcommands,
-    .SubCmdNum = WSH_SHELL_ARR_LEN(clock_subcommands),
+    .Descr = "Show clock or update date + time, ppm, or error + days",
+    .Options = options,
+    .OptNum = WSH_SHELL_ARR_LEN(options),
+    .Handler = prv_handler,
 };

@@ -27,14 +27,11 @@ typedef enum {
     APP_CLI_ARGS_ERROR, /* Invalid input; the handler must return a parameter error. */
 } app_cli_args_result_t;
 
-/* IDs for the shared tables. Only the watch table accepts a flag. */
-enum { APP_CLI_OPT_DEFAULT, APP_CLI_OPT_HELP, APP_CLI_OPT_WATCH, APP_CLI_OPT_END };
+/* IDs for the shared status and action tables. */
+enum { APP_CLI_OPT_DEFAULT, APP_CLI_OPT_HELP, APP_CLI_OPT_END };
 
 extern const WshShellOption_t app_cli_read_options[3];
 extern const WshShellOption_t app_cli_action_options[3];
-#if APP_CLI_DEVICE_COMMANDS
-extern const WshShellOption_t app_cli_watch_options[4];
-#endif /* APP_CLI_DEVICE_COMMANDS */
 
 /* Values are borrowed argv pointers indexed by option ID, valid only on READY.
  * Absent options are NULL; flags point to their token, strings and enums to their
@@ -49,9 +46,11 @@ app_cli_args_result_t app_cli_collect_args(
     size_t value_count
 );
 
-/* Exact match in a shell enum. Use current when text is NULL and UINT8_MAX
- * when no matching index fits in the result. */
-uint8_t app_cli_enum_index(const WshShellOptionEnum_t* choices, const char* text, uint8_t current);
+/* Pass an enum option and a destination. Omitted values retain the current index. */
+bool app_cli_read_optional_enum(const WshShellOption_t* option, const char* text, uint8_t* value);
+
+/* Parse a required unsigned magnitude. Both pointers must be valid. */
+bool app_cli_parse_decimal(const char* text, uint32_t maximum, uint32_t* value);
 
 /* Option and value must be provided. A missing text leaves value unchanged. */
 bool app_cli_read_optional_decimal(

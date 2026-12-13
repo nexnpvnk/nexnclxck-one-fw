@@ -6,14 +6,15 @@
 
 #include "bsp_hv.h"
 
-enum { OPT_DEFAULT, OPT_HELP, OPT_VOLTAGE, OPT_FREQUENCY, OPT_END };
+enum { OPT_DEFAULT, OPT_HELP, OPT_WATCH, OPT_VOLTAGE, OPT_FREQUENCY, OPT_END };
 
-static const WshShellOption_t set_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more options")},
+static const WshShellOption_t options[] = {
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_VOLTAGE, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-v", "--voltage", "170..220 V")},
+    {OPT_WATCH, WSH_SHELL_OPT_WO_PARAM(WSH_SHELL_OPT_ACCESS_READ, "-w", "--watch", "Update every second (read only)")},
+    {OPT_VOLTAGE, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-v", "--voltage", "Target voltage (170..220 V)")},
     {OPT_FREQUENCY,
-     WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-f", "--frequency", "PWM frequency in Hz (20000..50000)")},
+     WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-f", "--frequency", "PWM frequency (20000..50000 Hz)")},
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
@@ -22,65 +23,66 @@ static uint32_t last_samples;
 static const char* prv_state_name(app_hv_state_t state) {
     switch (state) {
         case APP_HV_OFF:
-            return "OFF";
+            return "off";
         case APP_HV_STARTING:
-            return "STARTING";
+            return "starting";
         case APP_HV_RUNNING:
-            return "RUNNING";
+            return "running";
         case APP_HV_FAULT:
-            return "FAULT";
+            return "fault";
         default:
-            return "UNKNOWN";
+            return "n/a";
     }
 }
 
 static const char* prv_fault_name(app_hv_fault_t fault) {
     switch (fault) {
         case APP_HV_FAULT_NONE:
-            return "NONE";
+            return "none";
         case APP_HV_FAULT_INIT:
-            return "INIT";
+            return "init";
         case APP_HV_FAULT_BSP:
-            return "BSP";
+            return "bsp";
         case APP_HV_FAULT_NO_REGULATION:
-            return "NO_REGULATION";
+            return "no regulation";
         default:
-            return "UNKNOWN";
+            return "n/a";
     }
 }
 
 static const char* prv_bsp_fault_name(uint8_t fault) {
     switch ((bsp_hv_fault_t)fault) {
         case BSP_HV_FAULT_NONE:
-            return "NONE";
+            return "none";
         case BSP_HV_FAULT_INIT:
-            return "INIT";
+            return "init";
         case BSP_HV_FAULT_OVERVOLTAGE:
-            return "OVERVOLTAGE";
+            return "overvoltage";
         case BSP_HV_FAULT_TIMEOUT:
-            return "TIMEOUT";
+            return "timeout";
         case BSP_HV_FAULT_SHUTDOWN:
-            return "SHUTDOWN";
+            return "shutdown";
         default:
-            return "UNKNOWN";
+            return "n/a";
     }
 }
 
 static void prv_print_status(const app_hv_status_t* status) {
     WSH_SHELL_PRINT_SYS(
-        "State            : %s\n"
-        "Enable requested : %s (automatic retry %s)\n"
-        "Target           : %u V\n"
-        "Output           : %lu.%03lu V\n"
-        "Filtered output  : %lu.%03lu V\n"
-        "Duty             : %u.%01u%% (limit %u.%01u%%)\n"
-        "PWM frequency    : %lu Hz\n"
-        "ADC              : %u\n"
-        "PWM available    : %s\n"
-        "Fault            : %s / %s\n",
+        "State        : %s\n"
+        "Requested    : %s\n"
+        "Auto retry   : %s\n"
+        "Target       : %u V\n"
+        "Output       : %lu.%03lu V\n"
+        "Filtered     : %lu.%03lu V\n"
+        "Duty         : %u.%01u %% (limit %u.%01u %%)\n"
+        "PWM rate     : %lu Hz\n"
+        "ADC          : %u\n"
+        "PWM ready    : %s\n"
+        "Fault        : %s / %s\n",
         prv_state_name(status->state),
-        status->requested_enabled ? "yes" : "no",
-        status->requested_enabled ? "enabled" : "disabled",
+        status->requested_enabled ? "on" : "off",
+        status->requested_enabled ? "on" : "off",
         (unsigned)status->target_v,
         (unsigned long)(status->voltage_mv / 1000U),
         (unsigned long)(status->voltage_mv % 1000U),
@@ -100,7 +102,7 @@ static void prv_print_status(const app_hv_status_t* status) {
 
 static void prv_print_watch_status(const app_hv_status_t* status, const char* rate) {
     WSH_SHELL_PRINT_SYS(
-        "HV %s | Out/Set: %lu.%03lu/%u V | Duty: %u.%01u%% | PWM: %lu Hz | ADC: %s | %s/%s\n",
+        "HV %s | Out/Target: %lu.%03lu/%u V | Duty: %u.%01u %% | PWM: %lu Hz | ADC: %s | %s/%s\n",
         prv_state_name(status->state),
         (unsigned long)(status->filtered_mv / 1000U),
         (unsigned long)(status->filtered_mv % 1000U),
@@ -147,50 +149,14 @@ static const app_cli_watch_t hv_watch = {
 };
 
 /**
- * \brief           Read an initial HV snapshot before showing status or starting a monitor
+ * \brief           Show or monitor HV status, or apply validated parameters
  * \param[in]       cmd: Command descriptor
  * \param[in]       argc: Argument count
  * \param[in]       argv: Argument vector
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t prv_read_handler(
-    const WshShellCmd_t* cmd,
-    WshShell_Size_t argc,
-    const WshShell_Char_t* argv[],
-    void* ctx
-) {
-    app_hv_status_t status;
-    app_cli_args_result_t args_result;
-    const char* values[APP_CLI_OPT_END];
-
-    args_result = app_cli_collect_args(cmd, argc, argv, ctx, values, WSH_SHELL_ARR_LEN(values));
-    if (args_result != APP_CLI_ARGS_READY) {
-        return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    if (!app_hv_get_status(&status)) {
-        WSH_SHELL_PRINT_ERR("HV unavailable\n");
-        return WSH_SHELL_RET_STATE_ERROR;
-    }
-    if (values[APP_CLI_OPT_WATCH] != NULL) {
-        last_samples = status.samples;
-        app_cli_watch_start(&hv_watch);
-        prv_print_watch_status(&status, "n/a");
-    } else {
-        prv_print_status(&status);
-    }
-    return WSH_SHELL_RET_STATE_SUCCESS;
-}
-
-/**
- * \brief           Validate requested voltage and frequency before changing HV parameters
- * \param[in]       cmd: Command descriptor
- * \param[in]       argc: Argument count
- * \param[in]       argv: Argument vector
- * \param[in]       ctx: Shell context
- * \return          Shell command result
- */
-static WSH_SHELL_RET_STATE_t prv_set_handler(
+static WSH_SHELL_RET_STATE_t prv_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -210,8 +176,8 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     }
     has_voltage = values[OPT_VOLTAGE] != NULL;
     has_frequency = values[OPT_FREQUENCY] != NULL;
-    if (!has_voltage && !has_frequency) {
-        WSH_SHELL_PRINT_WARN("Missing option. See hv set --help\n");
+    if (values[OPT_WATCH] != NULL && (has_voltage || has_frequency)) {
+        WSH_SHELL_PRINT_WARN("--watch cannot be combined with --voltage or --frequency\n");
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (!app_cli_read_optional_decimal(
@@ -232,22 +198,24 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     }
     /* Validate all arguments before changing either parameter. */
     if (has_frequency && !app_hv_set_frequency(frequency_hz)) {
-        WSH_SHELL_PRINT_ERR("HV unavailable; PWM frequency unchanged\n");
+        WSH_SHELL_PRINT_ERR("HV frequency unchanged\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
     if (has_voltage && !app_hv_set_voltage((uint16_t)voltage_v)) {
-        WSH_SHELL_PRINT_ERR("HV unavailable; target unchanged\n");
+        WSH_SHELL_PRINT_ERR("HV target unchanged\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
     if (!app_hv_get_status(&status)) {
-        WSH_SHELL_PRINT_ERR("HV updated. Status unavailable\n");
+        WSH_SHELL_PRINT_ERR("HV status unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    WSH_SHELL_PRINT_INFO(
-        "HV parameters: target %u V, PWM %lu Hz\n",
-        (unsigned)status.target_v,
-        (unsigned long)status.pwm_frequency_hz
-    );
+    if (values[OPT_WATCH] != NULL) {
+        last_samples = status.samples;
+        app_cli_watch_start(&hv_watch);
+        prv_print_watch_status(&status, "n/a");
+    } else {
+        prv_print_status(&status);
+    }
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
 
@@ -287,7 +255,8 @@ static WSH_SHELL_RET_STATE_t prv_control_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     WSH_SHELL_PRINT_SYS(
-        "State: %s | Fault: %s/%s\n",
+        "State        : %s\n"
+        "Fault        : %s / %s\n",
         prv_state_name(status.state),
         prv_fault_name(status.fault),
         prv_bsp_fault_name(status.bsp_fault)
@@ -345,27 +314,18 @@ static const WshShellCmd_t off_cmd = {
     .OptNum = WSH_SHELL_ARR_LEN(app_cli_action_options),
     .Handler = prv_off_handler,
 };
-static const WshShellCmd_t set_cmd = {
-    .Groups = WSH_SHELL_CMD_GROUP_USER,
-    .Name = "set",
-    .Descr = "Set HV target and PWM frequency",
-    .Options = set_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(set_opts),
-    .Handler = prv_set_handler,
-};
 static const WshShellCmd_t* const subcommands[] = {
     &on_cmd,
     &off_cmd,
-    &set_cmd,
 };
 
 const WshShellCmd_t app_cli_hv_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "hv",
-    .Descr = "HV control and status (-w includes ADC rate)",
-    .Options = app_cli_watch_options,
-    .OptNum = WSH_SHELL_ARR_LEN(app_cli_watch_options),
-    .Handler = prv_read_handler,
+    .Descr = "Show, monitor or update HV (-w includes ADC rate)",
+    .Options = options,
+    .OptNum = WSH_SHELL_ARR_LEN(options),
+    .Handler = prv_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),
 };

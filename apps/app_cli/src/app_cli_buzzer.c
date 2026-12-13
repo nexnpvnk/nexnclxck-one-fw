@@ -11,11 +11,11 @@
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_FREQUENCY, OPT_VOLUME, OPT_END };
 
-static const WshShellOption_t set_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more options")},
+static const WshShellOption_t options[] = {
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_FREQUENCY, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-f", "--frequency", "Frequency in Hz (100..10000)")},
-    {OPT_VOLUME, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-v", "--volume", "Volume (0..100%)")},
+    {OPT_FREQUENCY, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-f", "--frequency", "Frequency (100..10000 Hz)")},
+    {OPT_VOLUME, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-v", "--volume", "Volume (0..100 %)")},
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 
@@ -28,9 +28,9 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
     }
 
     WSH_SHELL_PRINT_SYS(
-        "State     : %s\n"
-        "Frequency : %lu Hz\n"
-        "Volume    : %u %%\n",
+        "State        : %s\n"
+        "Frequency    : %lu Hz\n"
+        "Volume       : %u %%\n",
         status.enabled ? "on" : "off",
         (unsigned long)status.frequency_hz,
         (unsigned)status.volume_percent
@@ -40,36 +40,14 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
 }
 
 /**
- * \brief           Show buzzer status after collecting the command arguments
+ * \brief           Show buzzer status or validate parameters before taking manual control
  * \param[in]       cmd: Command descriptor
  * \param[in]       argc: Argument count
  * \param[in]       argv: Argument vector
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t prv_read_handler(
-    const WshShellCmd_t* cmd,
-    WshShell_Size_t argc,
-    const WshShell_Char_t* argv[],
-    void* ctx
-) {
-    app_cli_args_result_t result = app_cli_collect_args(cmd, argc, argv, ctx, NULL, 0U);
-
-    if (result != APP_CLI_ARGS_READY) {
-        return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    return prv_print_status();
-}
-
-/**
- * \brief           Validate requested buzzer parameters before taking manual control
- * \param[in]       cmd: Command descriptor
- * \param[in]       argc: Argument count
- * \param[in]       argv: Argument vector
- * \param[in]       ctx: Shell context
- * \return          Shell command result
- */
-static WSH_SHELL_RET_STATE_t prv_set_handler(
+static WSH_SHELL_RET_STATE_t prv_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -89,8 +67,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     has_frequency = values[OPT_FREQUENCY] != NULL;
     has_volume = values[OPT_VOLUME] != NULL;
     if (!has_frequency && !has_volume) {
-        WSH_SHELL_PRINT_WARN("Missing option. See buzzer set --help\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
+        return prv_print_status();
     }
     if (!app_cli_read_optional_decimal(
             values[OPT_FREQUENCY],
@@ -115,7 +92,6 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     if (has_volume) {
         app_ui_request_save();
     }
-    WSH_SHELL_PRINT_INFO("Buzzer updated\n");
     return prv_print_status();
 }
 
@@ -145,7 +121,7 @@ static WSH_SHELL_RET_STATE_t prv_control_handler(
         WSH_SHELL_PRINT_ERR("Buzzer unavailable\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    WSH_SHELL_PRINT_INFO("Buzzer %s\n", enabled ? "enabled" : "disabled");
+    WSH_SHELL_PRINT_INFO("Buzzer %s\n", enabled ? "on" : "off");
     return WSH_SHELL_RET_STATE_SUCCESS;
 }
 
@@ -201,28 +177,18 @@ static const WshShellCmd_t off_cmd = {
     .Handler = prv_off_handler,
 };
 
-static const WshShellCmd_t set_cmd = {
-    .Groups = WSH_SHELL_CMD_GROUP_USER,
-    .Name = "set",
-    .Descr = "Set buzzer frequency and volume",
-    .Options = set_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(set_opts),
-    .Handler = prv_set_handler,
-};
-
 static const WshShellCmd_t* const subcommands[] = {
     &on_cmd,
     &off_cmd,
-    &set_cmd,
 };
 
 const WshShellCmd_t app_cli_buzzer_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "buzzer",
-    .Descr = "Buzzer control",
-    .Options = app_cli_read_options,
-    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
-    .Handler = prv_read_handler,
+    .Descr = "Show or update frequency and volume",
+    .Options = options,
+    .OptNum = WSH_SHELL_ARR_LEN(options),
+    .Handler = prv_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),
 };

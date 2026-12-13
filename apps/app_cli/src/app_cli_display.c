@@ -10,12 +10,17 @@
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_BRIGHTNESS, OPT_REFRESH_RATE, OPT_BLANKING_TIME, OPT_END };
 
-static const WshShellOption_t set_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more options")},
+static const WshShellOption_t options[] = {
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
-    {OPT_BRIGHTNESS,
-     WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-b", "--brightness", "Digits and separators (0..100%)")},
-    {OPT_REFRESH_RATE, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-r", "--refresh-rate", "Full scan (1..400 Hz)")},
+    {OPT_BRIGHTNESS, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-b", "--brightness", "Brightness (0..100 %)")},
+    {OPT_REFRESH_RATE,
+     WSH_SHELL_OPT_STR(
+         WSH_SHELL_OPT_ACCESS_WRITE,
+         "-r",
+         "--refresh-rate",
+         "Scan target (1..400 Hz, slot limits apply)"
+     )},
     {OPT_BLANKING_TIME,
      WSH_SHELL_OPT_STR(
          WSH_SHELL_OPT_ACCESS_WRITE,
@@ -42,7 +47,7 @@ _Static_assert(
         APP_UI_POINTS_COUNT <= UINT8_MAX &&
         APP_UI_DOTS_COUNT <= UINT8_MAX &&
         APP_UI_EXERCISE_COUNT <= UINT8_MAX,
-    "Display enum indices must leave UINT8_MAX for invalid values"
+    "Display choice counts must fit in one byte"
 );
 
 static const WshShellOptionEnum_t effect_choices = {app_ui_effect_names, APP_UI_EFFECT_COUNT};
@@ -51,7 +56,7 @@ static const WshShellOptionEnum_t points_choices = {app_ui_points_names, APP_UI_
 static const WshShellOptionEnum_t exercise_choices = {app_ui_exercise_names, APP_UI_EXERCISE_COUNT};
 
 static const WshShellOption_t effect_opts[] = {
-    {EFFECT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show settings")},
+    {EFFECT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
     {EFFECT_HELP, WSH_SHELL_OPT_HELP()},
     {EFFECT_MODE, WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-m", "--mode", &effect_choices, "Digit transition")},
     {EFFECT_SECONDS,
@@ -71,18 +76,30 @@ static const WshShellOption_t effect_opts[] = {
 };
 
 static WSH_SHELL_RET_STATE_t prv_print_status(void) {
+    const app_display_layout_t* layout = app_display_profile()->layout;
     app_display_status_t status;
+    const char* tubes = "n/a";
+
     if (!app_display_get_status(&status)) {
-        WSH_SHELL_PRINT_ERR("Display unavailable; check startup profile\n");
+        WSH_SHELL_PRINT_ERR("Display unavailable. Check startup profile\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
+    if (layout != NULL) {
+        if (layout->digit_count == 4U) {
+            tubes = "4";
+        } else if (layout->digit_count == 6U) {
+            tubes = "6";
+        }
+    }
     WSH_SHELL_PRINT_SYS(
-        "Scan state   : %s\n"
+        "State        : %s\n"
+        "Tubes        : %s\n"
         "Brightness   : %u.%u %%\n"
-        "Refresh rate : %u Hz (full scan target)\n"
+        "Refresh rate : %u Hz\n"
         "Blanking     : %u us\n"
-        "Separators   : %s (multiplexed RTC gate)\n",
+        "Separators   : %s\n",
         status.running ? "running" : "stopped",
+        tubes,
         (unsigned)(status.brightness_pm / 10U),
         (unsigned)(status.brightness_pm % 10U),
         (unsigned)status.refresh_rate_hz,
@@ -93,36 +110,14 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
 }
 
 /**
- * \brief           Show display status after validating command syntax
+ * \brief           Show the display or validate and apply the requested parameters
  * \param[in]       cmd: Command descriptor
  * \param[in]       argc: Argument count
  * \param[in]       argv: Argument vector
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t prv_read_handler(
-    const WshShellCmd_t* cmd,
-    WshShell_Size_t argc,
-    const WshShell_Char_t* argv[],
-    void* ctx
-) {
-    app_cli_args_result_t args_result = app_cli_collect_args(cmd, argc, argv, ctx, NULL, 0U);
-
-    if (args_result != APP_CLI_ARGS_READY) {
-        return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    return prv_print_status();
-}
-
-/**
- * \brief           Validate and publish the complete display parameter combination
- * \param[in]       cmd: Command descriptor
- * \param[in]       argc: Argument count
- * \param[in]       argv: Argument vector
- * \param[in]       ctx: Shell context
- * \return          Shell command result
- */
-static WSH_SHELL_RET_STATE_t prv_set_handler(
+static WSH_SHELL_RET_STATE_t prv_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -146,13 +141,12 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     if (args_result != APP_CLI_ARGS_READY) {
         return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
+    if (argc == 1U) {
+        return prv_print_status();
+    }
     brightness_text = values[OPT_BRIGHTNESS];
     refresh_rate_text = values[OPT_REFRESH_RATE];
     blanking_time_text = values[OPT_BLANKING_TIME];
-    if (brightness_text == NULL && refresh_rate_text == NULL && blanking_time_text == NULL) {
-        WSH_SHELL_PRINT_WARN("Missing option. See display set --help\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
     if (!app_cli_read_optional_decimal(brightness_text, "--brightness", 0U, 100U, &brightness) ||
         !app_cli_read_optional_decimal(
             refresh_rate_text,
@@ -165,7 +159,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (!app_display_get_status(&current)) {
-        WSH_SHELL_PRINT_ERR("Display unavailable; check startup profile\n");
+        WSH_SHELL_PRINT_ERR("Display unavailable. Check startup profile\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
     brightness_pm = brightness_text != NULL ? (uint16_t)(brightness * 10U) : current.brightness_pm;
@@ -178,7 +172,7 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         return WSH_SHELL_RET_STATE_ERR_PARAM;
     }
     if (result == NIXIE_BUSY) {
-        WSH_SHELL_PRINT_WARN("Frame pending. Retry display set\n");
+        WSH_SHELL_PRINT_WARN("Frame pending. Retry display command\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
     if (result != NIXIE_OK) {
@@ -188,18 +182,8 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     if (brightness_pm != current.brightness_pm) {
         app_ui_request_save();
     }
-    WSH_SHELL_PRINT_INFO("Display updated\n");
     return prv_print_status();
 }
-
-static const WshShellCmd_t set_cmd = {
-    .Groups = WSH_SHELL_CMD_GROUP_USER,
-    .Name = "set",
-    .Descr = "Set display brightness and scan timing",
-    .Options = set_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(set_opts),
-    .Handler = prv_set_handler,
-};
 
 /**
  * \brief           Request one cathode exercise cycle
@@ -249,6 +233,7 @@ static WSH_SHELL_RET_STATE_t prv_effect_handler(
     const WshShell_Char_t* argv[],
     void* ctx
 ) {
+    const app_display_layout_t* layout = app_display_profile()->layout;
     app_ui_effect_settings_t settings = app_ui_get_effect_settings();
     const char* values[EFFECT_END];
     app_cli_args_result_t result = app_cli_collect_args(cmd, argc, argv, ctx, values, WSH_SHELL_ARR_LEN(values));
@@ -256,25 +241,29 @@ static WSH_SHELL_RET_STATE_t prv_effect_handler(
     if (result != APP_CLI_ARGS_READY) {
         return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (values[EFFECT_MODE] != NULL ||
-        values[EFFECT_SECONDS] != NULL ||
-        values[EFFECT_POINTS] != NULL ||
-        values[EFFECT_DOTS] != NULL ||
-        values[EFFECT_EXERCISE] != NULL) {
-        settings.effect = app_cli_enum_index(&effect_choices, values[EFFECT_MODE], settings.effect);
-        settings.seconds = app_cli_enum_index(&effect_choices, values[EFFECT_SECONDS], settings.seconds);
-        settings.dots = app_cli_enum_index(&dot_choices, values[EFFECT_DOTS], settings.dots);
-        settings.points = app_cli_enum_index(&points_choices, values[EFFECT_POINTS], settings.points);
-        settings.exercise = app_cli_enum_index(&exercise_choices, values[EFFECT_EXERCISE], settings.exercise);
-        if (!app_ui_set_effect_settings(&settings)) {
+    if (argc > 1U) {
+        if (!app_cli_read_optional_enum(&effect_opts[EFFECT_MODE], values[EFFECT_MODE], &settings.effect) ||
+            !app_cli_read_optional_enum(&effect_opts[EFFECT_SECONDS], values[EFFECT_SECONDS], &settings.seconds) ||
+            !app_cli_read_optional_enum(&effect_opts[EFFECT_POINTS], values[EFFECT_POINTS], &settings.points) ||
+            !app_cli_read_optional_enum(&effect_opts[EFFECT_DOTS], values[EFFECT_DOTS], &settings.dots) ||
+            !app_cli_read_optional_enum(&effect_opts[EFFECT_EXERCISE], values[EFFECT_EXERCISE], &settings.exercise)) {
             return WSH_SHELL_RET_STATE_ERR_PARAM;
+        }
+        if (!app_ui_set_effect_settings(&settings)) {
+            WSH_SHELL_PRINT_ERR("Display effects unavailable\n");
+            return WSH_SHELL_RET_STATE_ERROR;
         }
         app_ui_request_save();
     }
     WSH_SHELL_PRINT_SYS(
-        "Mode: %s | Seconds: %s | Points: %s | Dots: %s | Exercise: %s\n",
+        "Mode         : %s\n"
+        "Seconds      : %s%s\n"
+        "Points       : %s\n"
+        "Dots         : %s\n"
+        "Exercise     : %s\n",
         app_ui_effect_names[settings.effect],
         app_ui_effect_names[settings.seconds],
+        layout != NULL && layout->digit_count == 6U ? "" : " (inactive)",
         app_ui_points_names[settings.points],
         app_ui_dot_names[settings.dots],
         app_ui_exercise_names[settings.exercise]
@@ -285,21 +274,21 @@ static WSH_SHELL_RET_STATE_t prv_effect_handler(
 static const WshShellCmd_t effect_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "effect",
-    .Descr = "Display effects",
+    .Descr = "Show or update display effects",
     .Options = effect_opts,
     .OptNum = WSH_SHELL_ARR_LEN(effect_opts),
     .Handler = prv_effect_handler,
 };
 
-static const WshShellCmd_t* const subcommands[] = {&set_cmd, &exercise_cmd, &effect_cmd};
+static const WshShellCmd_t* const subcommands[] = {&exercise_cmd, &effect_cmd};
 
 const WshShellCmd_t app_cli_display_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "display",
-    .Descr = "Nixie display status and parameters",
-    .Options = app_cli_read_options,
-    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
-    .Handler = prv_read_handler,
+    .Descr = "Show or update brightness and scan timing",
+    .Options = options,
+    .OptNum = WSH_SHELL_ARR_LEN(options),
+    .Handler = prv_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),
 };

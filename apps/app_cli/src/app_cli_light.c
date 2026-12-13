@@ -10,21 +10,20 @@
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_EFFECT, OPT_PRIMARY, OPT_SECONDARY, OPT_SPEED, OPT_BRIGHTNESS, OPT_END };
 
-_Static_assert(LEDFX_EFFECT_COUNT <= UINT8_MAX, "Light enum indices must leave UINT8_MAX for invalid values");
+_Static_assert(LEDFX_EFFECT_COUNT <= UINT8_MAX, "Light choice count must fit in one byte");
 
 static const WshShellOptionEnum_t effect_choices = {
     .Values = ledfx_effect_names,
     .Count = LEDFX_EFFECT_COUNT,
 };
 
-static const WshShellOption_t set_opts[] = {
-    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_WRITE, "Set one or more options")},
+static const WshShellOption_t options[] = {
+    {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
     {OPT_EFFECT, WSH_SHELL_OPT_ENUM(WSH_SHELL_OPT_ACCESS_WRITE, "-e", "--effect", &effect_choices, "Lighting effect")},
     {OPT_PRIMARY, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "", "--primary", "Primary color (0xRRGGBB)")},
     {OPT_SECONDARY, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "", "--secondary", "Secondary color (0xRRGGBB)")},
-    {OPT_SPEED,
-     WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-s", "--speed", "Effect speed (0..255; higher is faster)")},
+    {OPT_SPEED, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-s", "--speed", "Effect speed (0..255)")},
     {OPT_BRIGHTNESS, WSH_SHELL_OPT_STR(WSH_SHELL_OPT_ACCESS_WRITE, "-b", "--brightness", "Brightness (0..255, 0 off)")},
     {OPT_END, WSH_SHELL_OPT_END()},
 };
@@ -76,12 +75,12 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
         return WSH_SHELL_RET_STATE_ERROR;
     }
     WSH_SHELL_PRINT_SYS(
-        "LEDs       : %u\n"
-        "Effect     : %s\n"
-        "Primary    : 0x%02X%02X%02X\n"
-        "Secondary  : 0x%02X%02X%02X\n"
-        "Speed      : %u/255\n"
-        "Brightness : %u/255\n",
+        "LEDs         : %u\n"
+        "Effect       : %s\n"
+        "Primary      : 0x%02X%02X%02X\n"
+        "Secondary    : 0x%02X%02X%02X\n"
+        "Speed        : %u/255\n"
+        "Brightness   : %u/255\n",
         (unsigned)status.led_count,
         ledfx_effect_names[status.effect],
         (unsigned)status.primary.r,
@@ -94,28 +93,6 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
         (unsigned)status.brightness
     );
     return WSH_SHELL_RET_STATE_SUCCESS;
-}
-
-/**
- * \brief           Show lighting status after collecting the command arguments
- * \param[in]       cmd: Command descriptor
- * \param[in]       argc: Argument count
- * \param[in]       argv: Argument vector
- * \param[in]       ctx: Shell context
- * \return          Shell command result
- */
-static WSH_SHELL_RET_STATE_t prv_read_handler(
-    const WshShellCmd_t* cmd,
-    WshShell_Size_t argc,
-    const WshShell_Char_t* argv[],
-    void* ctx
-) {
-    app_cli_args_result_t result = app_cli_collect_args(cmd, argc, argv, ctx, NULL, 0U);
-
-    if (result != APP_CLI_ARGS_READY) {
-        return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    return prv_print_status();
 }
 
 /**
@@ -142,19 +119,19 @@ static WSH_SHELL_RET_STATE_t prv_reset_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     app_ui_request_save();
-    WSH_SHELL_PRINT_INFO("Lighting reset\n");
-    return prv_print_status();
+    WSH_SHELL_PRINT_INFO("Lighting defaults restored\n");
+    return WSH_SHELL_RET_STATE_SUCCESS;
 }
 
 /**
- * \brief           Validate all requested lighting parameters before applying any change
+ * \brief           Show lighting or validate all requested parameters before applying changes
  * \param[in]       cmd: Command descriptor
  * \param[in]       argc: Argument count
  * \param[in]       argv: Argument vector
  * \param[in]       ctx: Shell context
  * \return          Shell command result
  */
-static WSH_SHELL_RET_STATE_t prv_set_handler(
+static WSH_SHELL_RET_STATE_t prv_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
     const WshShell_Char_t* argv[],
@@ -169,13 +146,8 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
     if (result != APP_CLI_ARGS_READY) {
         return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
-    if (values[OPT_EFFECT] == NULL &&
-        values[OPT_PRIMARY] == NULL &&
-        values[OPT_SECONDARY] == NULL &&
-        values[OPT_SPEED] == NULL &&
-        values[OPT_BRIGHTNESS] == NULL) {
-        WSH_SHELL_PRINT_WARN("Missing option. See light set --help\n");
-        return WSH_SHELL_RET_STATE_ERR_PARAM;
+    if (argc == 1U) {
+        return prv_print_status();
     }
 
     if (!app_light_get_status(&desired)) {
@@ -183,10 +155,9 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     if (values[OPT_EFFECT] != NULL) {
-        uint8_t effect = app_cli_enum_index(&effect_choices, values[OPT_EFFECT], (uint8_t)desired.effect);
+        uint8_t effect;
 
-        if (effect == UINT8_MAX) {
-            WSH_SHELL_PRINT_WARN("Unknown --effect; see light set --help\n");
+        if (!app_cli_read_optional_enum(&options[OPT_EFFECT], values[OPT_EFFECT], &effect)) {
             return WSH_SHELL_RET_STATE_ERR_PARAM;
         }
         desired.effect = (ledfx_effect_t)effect;
@@ -222,18 +193,8 @@ static WSH_SHELL_RET_STATE_t prv_set_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     app_ui_request_save();
-    WSH_SHELL_PRINT_INFO("Lighting updated\n");
     return prv_print_status();
 }
-
-static const WshShellCmd_t set_cmd = {
-    .Groups = WSH_SHELL_CMD_GROUP_USER,
-    .Name = "set",
-    .Descr = "Set lighting effect, colors, speed or brightness",
-    .Options = set_opts,
-    .OptNum = WSH_SHELL_ARR_LEN(set_opts),
-    .Handler = prv_set_handler,
-};
 
 static const WshShellCmd_t reset_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
@@ -244,15 +205,15 @@ static const WshShellCmd_t reset_cmd = {
     .Handler = prv_reset_handler,
 };
 
-static const WshShellCmd_t* const subcommands[] = {&set_cmd, &reset_cmd};
+static const WshShellCmd_t* const subcommands[] = {&reset_cmd};
 
 const WshShellCmd_t app_cli_light_cmd = {
     .Groups = WSH_SHELL_CMD_GROUP_USER,
     .Name = "light",
-    .Descr = "WS2812 lighting parameters",
-    .Options = app_cli_read_options,
-    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
-    .Handler = prv_read_handler,
+    .Descr = "Show or update lighting",
+    .Options = options,
+    .OptNum = WSH_SHELL_ARR_LEN(options),
+    .Handler = prv_handler,
     .SubCmds = subcommands,
     .SubCmdNum = WSH_SHELL_ARR_LEN(subcommands),
 };
