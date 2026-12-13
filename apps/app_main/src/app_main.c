@@ -79,27 +79,22 @@ static bool prv_logger_init(void) {
     return true;
 }
 
+/**
+ * \brief           Start the clock and service available applications in the foreground
+ */
 void app_main(void) {
     static WshShell_t shell;
     bool reset = app_input_reset_requested();
+    bool console = bsp_uart_init() && shell_init(&shell) && app_cli_init(&shell);
 
-    /* Bring up the console before optional peripherals. */
-    if (!bsp_uart_init()) {
-        while (1) {}
-    }
-
-    // Temporally unused logs
+    /* Logging is currently disabled. */
     (void)prv_logger_init;
-
-    if (!shell_init(&shell)) {
-        while (1) {}
-    }
 
     if (reset) {
         reset = bsp_settings_erase();
-        if (reset) {
+        if (console && reset) {
             WSH_SHELL_PRINT_INFO("Settings reset\n");
-        } else {
+        } else if (console) {
             WSH_SHELL_PRINT_ERR("Reset failed\n");
         }
     }
@@ -118,10 +113,6 @@ void app_main(void) {
     (void)app_display_init();
     (void)app_ui_init(NULL);
 
-    if (!app_cli_init(&shell)) {
-        while (1) {}
-    }
-
     (void)bsp_i2c_init();
     if (!app_ui_is_night()) {
         (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, reset ? APP_CFG_SOUND_RESET_MS : APP_CFG_SOUND_STARTUP_MS);
@@ -138,14 +129,16 @@ void app_main(void) {
         app_ui_process(display_enabled);
         app_bme280_process();
         bsp_i2c_process();
+        if (console) {
 #if APP_CLI_DEVICE_COMMANDS
-        shell_process(&shell, app_cli_watch_cancel);
-        /* Handle cancellation and commands before the next periodic CLI output. */
-        app_cli_process(&shell);
+            shell_process(&shell, app_cli_watch_cancel);
+            /* Handle cancellation and commands before the next periodic CLI output. */
+            app_cli_process(&shell);
 #else
-        shell_process(&shell, NULL);
+            shell_process(&shell, NULL);
 #endif /* APP_CLI_DEVICE_COMMANDS */
-        if (!app_ui_save_pending()) {
+        }
+        if (!app_ui_save_pending() && console) {
             WSH_SHELL_PRINT_ERR("Settings not saved\n");
         }
     }

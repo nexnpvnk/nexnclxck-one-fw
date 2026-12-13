@@ -331,6 +331,9 @@ void bsp_uart_irq(void) {
     }
 }
 
+/**
+ * \brief           Prepare the optional console and leave USART1 disabled on timeout
+ */
 void bsp_uart_hw_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_USART1EN;
     (void)RCC->APB2ENR;
@@ -351,7 +354,8 @@ void bsp_uart_hw_init(void) {
     uint32_t start = bsp_time_ms();
     while ((USART1->ISR & (USART_ISR_TEACK | USART_ISR_REACK)) != (USART_ISR_TEACK | USART_ISR_REACK)) {
         if ((uint32_t)(bsp_time_ms() - start) >= 100U) {
-            Error_Handler();
+            USART1->CR1 = 0U;
+            return;
         }
     }
     NVIC_SetPriority(USART1_IRQn, BSP_IRQ_PRIORITY_IO);
