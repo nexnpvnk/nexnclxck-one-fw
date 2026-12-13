@@ -1,7 +1,16 @@
 #include "app_clock.h"
 #include "bsp_rtc.h"
+#include "bsp_time.h"
 
 #include <stddef.h>
+
+/* Allow one full 32-second calibration window plus a final attempt. */
+#define TRIM_RETRY_MS 1000U
+#define TRIM_RETRIES  33U
+
+static int16_t trim_target_ppm;
+static uint8_t trim_retries;
+static uint32_t last_trim_ms;
 
 /**
  * \brief           Check whether a Gregorian calendar year has a leap day
@@ -191,12 +200,41 @@ bool app_clock_round_minute(void) {
 }
 
 /**
- * \brief           Set the RTC rate without writing the time
+ * \brief           Restore the requested correction without blocking clock startup
+ * \param[in]       ppm: Saved or factory correction in parts per million
+ */
+void app_clock_restore_calibration(int16_t ppm) {
+    trim_target_ppm = ppm;
+    trim_retries = bsp_rtc_calibrate(ppm, 0U) ? 0U : TRIM_RETRIES;
+    last_trim_ms = bsp_time_ms();
+}
+
+/**
+ * \brief           Retry a deferred startup correction from the foreground
+ */
+void app_clock_process(void) {
+    if (trim_retries == 0U || (uint32_t)(bsp_time_ms() - last_trim_ms) < TRIM_RETRY_MS) {
+        return;
+    }
+    last_trim_ms = bsp_time_ms();
+    --trim_retries;
+    if (bsp_rtc_calibrate(trim_target_ppm, 0U)) {
+        trim_retries = 0U;
+    }
+}
+
+/**
+ * \brief           Set the RTC rate and supersede any pending startup correction on success
  * \param[in]       ppm: Signed correction in parts per million
  * \return          True if supported and accepted by the RTC
  */
 bool app_clock_calibrate(int32_t ppm) {
-    return ppm >= INT16_MIN && ppm <= INT16_MAX && bsp_rtc_calibrate((int16_t)ppm);
+    if (ppm < INT16_MIN || ppm > INT16_MAX || !bsp_rtc_calibrate((int16_t)ppm, 20U)) {
+        return false;
+    }
+    trim_target_ppm = (int16_t)ppm;
+    trim_retries = 0U;
+    return true;
 }
 
 /**
@@ -207,11 +245,16 @@ int16_t app_clock_calibration(void) {
     return bsp_rtc_calibration();
 }
 
+/**
+ * \brief           Get calendar availability and the correction to persist
+ * \return          Current RTC status and requested correction
+ */
 app_clock_status_t app_clock_get_status(void) {
     bsp_rtc_status_t hardware = bsp_rtc_get_status();
 
     return (app_clock_status_t){
         .rtc_ready = hardware.ready,
         .source_ready = hardware.source_ready,
+        .trim_target_ppm = trim_target_ppm,
     };
 }

@@ -147,20 +147,25 @@ static WSH_SHELL_RET_STATE_t prv_read_handler(
     app_clock_status_t status;
     app_clock_datetime_t datetime;
     app_cli_args_result_t args_result = app_cli_collect_args(cmd, argc, argv, ctx, NULL, 0U);
+    int16_t trim;
 
     if (args_result != APP_CLI_ARGS_READY) {
         return args_result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
     }
 
     status = app_clock_get_status();
+    trim = app_clock_calibration();
     WSH_SHELL_PRINT_SYS(
         "RTC      : %s\n"
         "SOURCE   : %s\n"
         "Trim     : %d ppm\n",
         status.rtc_ready ? "ready" : "not ready",
         status.source_ready ? "ready" : "not ready",
-        (int)app_clock_calibration()
+        (int)trim
     );
+    if (trim != status.trim_target_ppm) {
+        WSH_SHELL_PRINT_WARN("Trim target %d ppm not applied\n", (int)status.trim_target_ppm);
+    }
 
     if (!app_clock_get(&datetime)) {
         WSH_SHELL_PRINT_ERR("RTC read failed\n");

@@ -4,6 +4,7 @@
 
 #include "app_bme280.h"
 #include "app_cli.h"
+#include "app_clock.h"
 #include "app_config.h"
 #include "app_display.h"
 #include "app_hv.h"
@@ -131,6 +132,7 @@ void app_main(void) {
         bool power_ready = app_hv_process();
         bool display_enabled = app_display_process(power_ready);
 
+        app_clock_process();
         app_input_process();
         app_light_process();
         app_sound_process();

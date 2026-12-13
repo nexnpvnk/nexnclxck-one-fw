@@ -35,6 +35,7 @@ typedef struct {
 typedef struct {
     bool rtc_ready;
     bool source_ready;
+    int16_t trim_target_ppm; /*!< User preference, retained even if the RTC cannot accept it yet. */
 } app_clock_status_t;
 
 typedef enum {
@@ -47,6 +48,8 @@ typedef enum {
 bool app_clock_get(app_clock_datetime_t* datetime);
 app_clock_set_result_t app_clock_set(const app_clock_datetime_t* datetime);
 bool app_clock_round_minute(void);
+void app_clock_restore_calibration(int16_t ppm);
+void app_clock_process(void);
 bool app_clock_calibrate(int32_t ppm);
 int16_t app_clock_calibration(void);
 uint8_t app_clock_days_in_month(uint16_t year, uint8_t month);

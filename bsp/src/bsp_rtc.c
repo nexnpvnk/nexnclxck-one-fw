@@ -177,9 +177,10 @@ bool bsp_rtc_write(const bsp_rtc_datetime_t* datetime) {
 /**
  * \brief           Apply smooth calibration over 32 seconds without stopping the calendar
  * \param[in]       ppm: Signed correction, positive speeds up the clock
+ * \param[in]       timeout_ms: Maximum wait for a pending write, zero for an immediate attempt
  * \return          True when the requested calibration is programmed
  */
-bool bsp_rtc_calibrate(int16_t ppm) {
+bool bsp_rtc_calibrate(int16_t ppm, uint32_t timeout_ms) {
     uint32_t magnitude = (uint32_t)(ppm < 0 ? -ppm : ppm);
     /* 2^20 oscillator cycles per window. 1048576 / 1000000 = 16384 / 15625. */
     uint32_t pulses = (magnitude * 16384U + 7812U) / 15625U;
@@ -192,10 +193,9 @@ bool bsp_rtc_calibrate(int16_t ppm) {
     if (RTC->CALR == value) {
         return true;
     }
-    /* A previous write may still be pending after reset. Three ck_apre
-     * cycles at 256 Hz take less than 12 ms. Never wait for a stopped LSE. */
+    /* A previous write may still be pending after reset. */
     while ((RTC->ISR & RTC_ISR_RECALPF) != 0U) {
-        if ((uint32_t)(bsp_time_ms() - start) >= 20U) {
+        if ((uint32_t)(bsp_time_ms() - start) >= timeout_ms) {
             return false;
         }
     }

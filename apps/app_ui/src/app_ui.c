@@ -209,7 +209,7 @@ static void prv_restore(void) {
     const nixie_timing_t* timing = &app_display_profile()->timing;
     bool found = bsp_settings_read(&saved, sizeof(saved));
 
-    (void)app_clock_calibrate(found ? saved.ppm : APP_CFG_RTC_TRIM_PPM);
+    app_clock_restore_calibration(found ? saved.ppm : APP_CFG_RTC_TRIM_PPM);
     if (!found) {
         return;
     }
@@ -259,7 +259,7 @@ bool app_ui_save_pending(void) {
     }
     memcpy(saved.options, options, sizeof(options));
     saved.brightness_pm = display.brightness_pm;
-    saved.ppm = app_clock_calibration();
+    saved.ppm = app_clock_get_status().trim_target_ppm;
     effects = app_ui_get_effect_settings();
     saved.transition = effects.effect;
     saved.points_dots = effects.points | (effects.dots << UI_POINTS_BITS);
