@@ -17,12 +17,18 @@ static bool prv_wait_flag(uint32_t flag) {
 
 /* WPR must be unlocked. Writing ones preserves unrelated write-zero flags. */
 static bool prv_sync_shadow(void) {
-    RTC->CR &= ~RTC_CR_BYPSHAD;
+    if ((RTC->CR & RTC_CR_BYPSHAD) != 0U) {
+        RTC->CR &= ~RTC_CR_BYPSHAD;
+    }
     RTC->ISR = ~(RTC_ISR_RSF | RTC_ISR_INIT);
     return prv_wait_flag(RTC_ISR_RSF);
 }
 
-static bool prv_rtc_begin_update(void) {
+/**
+ * \brief           Check the clock source and unlock the RTC registers
+ * \return          True when the caller must lock the registers after use
+ */
+static bool prv_rtc_unlock(void) {
     if ((RCC->BDCR & (RCC_BDCR_RTCEN | RCC_BDCR_LSERDY)) != (RCC_BDCR_RTCEN | RCC_BDCR_LSERDY)) {
         ready = false;
         return false;
@@ -30,6 +36,17 @@ static bool prv_rtc_begin_update(void) {
     PWR->CR |= PWR_CR_DBP;
     RTC->WPR = 0xCAU;
     RTC->WPR = 0x53U;
+    return true;
+}
+
+/**
+ * \brief           Enter calendar initialization with write protection disabled
+ * \return          True when the RTC is ready to accept new calendar fields
+ */
+static bool prv_rtc_begin_update(void) {
+    if (!prv_rtc_unlock()) {
+        return false;
+    }
     /* ES0202 2.11.4: synchronize shadow registers before re-entering INIT. */
     if ((RTC->ISR & RTC_ISR_INITS) != 0U && !prv_sync_shadow()) {
         RTC->WPR = 0xFFU;
@@ -53,17 +70,39 @@ static bool prv_rtc_end_update(void) {
     return ready;
 }
 
+/**
+ * \brief           Synchronize a retained clock or configure the calendar on first use
+ */
 void bsp_rtc_hw_init(void) {
+    const uint32_t output = RTC_CR_COE | RTC_CR_COSEL;
+    const uint32_t control_mask = RTC_CR_FMT | RTC_CR_OSEL | RTC_CR_POL | RTC_CR_BYPSHAD | output;
+    const uint32_t prescaler = RTC_PRER_PREDIV_A | 255U;
+
     /* Keep the digital input enabled for PC13 readback. RTC_CALIB overrides
      * the output driver independently of the GPIO mode. No pull on the LED. */
     GPIOC->MODER &= ~GPIO_MODER_MODER13;
     GPIOC->PUPDR &= ~GPIO_PUPDR_PUPDR13;
+    /* A retained calendar can have year 00. Check the actual configuration
+     * instead of using INITS alone, and preserve the running subsecond phase. */
+    if ((RTC->ISR & RTC_ISR_INIT) == 0U &&
+        (RTC->CR & control_mask) == output &&
+        RTC->PRER == prescaler &&
+        (RTC->TAFCR & RTC_TAFCR_ALARMOUTTYPE) == 0U) {
+        if (prv_rtc_unlock()) {
+            ready = prv_sync_shadow();
+            RTC->WPR = 0xFFU;
+        }
+        if (!ready) {
+            Error_Handler();
+        }
+        return;
+    }
     if (!prv_rtc_begin_update()) {
         Error_Handler();
     }
-    RTC->CR = (RTC->CR & ~(RTC_CR_FMT | RTC_CR_OSEL | RTC_CR_POL | RTC_CR_BYPSHAD)) | RTC_CR_COE | RTC_CR_COSEL;
+    RTC->CR = (RTC->CR & ~control_mask) | output;
     RTC->PRER = 255U;
-    RTC->PRER |= RTC_PRER_PREDIV_A;
+    RTC->PRER = prescaler;
     RTC->TAFCR &= ~RTC_TAFCR_ALARMOUTTYPE;
     if (!prv_rtc_end_update()) {
         Error_Handler();
