@@ -1,6 +1,9 @@
 option(APP_CLI_DEVICE_COMMANDS "Include bme280, hv and buzzer shell commands" OFF)
 
 add_library(app_cli STATIC)
+include("${PROJECT_SOURCE_DIR}/cmake/modules/FirmwareVersion.cmake")
+target_firmware_version(app_cli)
+
 target_compile_definitions(app_cli PUBLIC APP_CLI_DEVICE_COMMANDS=$<BOOL:${APP_CLI_DEVICE_COMMANDS}>)
 
 target_sources(app_cli
