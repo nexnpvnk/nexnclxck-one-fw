@@ -2,8 +2,17 @@
 
 #include "app_cli_args.h"
 #include "bsp_board.h"
+#include "firmware_version.h"
 #include "wsh_shell.h"
 
+/**
+ * \brief           Print device identity and firmware revision
+ * \param[in]       cmd: Shell command descriptor
+ * \param[in]       argc: Number of arguments
+ * \param[in]       argv: Command arguments
+ * \param[in]       ctx: Shell instance
+ * \return          Shell command status
+ */
 static WSH_SHELL_RET_STATE_t prv_info_handler(
     const WshShellCmd_t* cmd,
     WshShell_Size_t argc,
@@ -35,7 +44,8 @@ static WSH_SHELL_RET_STATE_t prv_info_handler(
         "Device       : %s\n"
         "MCU          : %s\n"
         "Serial (UID) : %s\n"
-        "Firmware     : n/a\n"
+        "Firmware     : " FW_VERSION_STRING "\n"
+        "Git          : " FW_GIT_REVISION "\n"
         "Hardware     : n/a\n",
         shell->DeviceName,
         BSP_BOARD_MCU_NAME,
