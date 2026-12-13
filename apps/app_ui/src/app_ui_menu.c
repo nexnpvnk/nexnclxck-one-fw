@@ -194,7 +194,8 @@ static struct {
     uint8_t cursor;
     int8_t direction;
     bool changed;
-    bool seconds_changed;
+    uint8_t changed_pairs; /* Bit per edited calendar pair, in display order. */
+    uint8_t preferred_day; /* Restore the day when scrolling past a shorter month. */
     bool saving;
     bool error;
     bool quick;
@@ -317,7 +318,7 @@ static bool prv_access_light(setting_id_t id, uint16_t* value, light_setting_act
 }
 
 /**
- * \brief           Edit one half of the RTC calendar while preserving the other half
+ * \brief           Merge edited pairs into a fresh RTC snapshot, including across midnight
  * \param[in]       write: True to commit, false to initialize the draft
  * \return          Whether the calendar could be read or written
  */
@@ -343,9 +344,13 @@ static nixie_status_t prv_menu_clock_access(bool write) {
     }
     if (menu.group == MENU_TIME) {
         if (write) {
-            datetime.hour = (uint8_t)menu.draft[0];
-            datetime.minute = (uint8_t)menu.draft[1];
-            if (menu.seconds_changed) {
+            if ((menu.changed_pairs & 1U) != 0U) {
+                datetime.hour = (uint8_t)menu.draft[0];
+            }
+            if ((menu.changed_pairs & 2U) != 0U) {
+                datetime.minute = (uint8_t)menu.draft[1];
+            }
+            if ((menu.changed_pairs & 4U) != 0U) {
                 datetime.second = (uint8_t)menu.draft[2];
             }
         } else {
@@ -354,10 +359,21 @@ static nixie_status_t prv_menu_clock_access(bool write) {
             menu.draft[2] = datetime.second;
         }
     } else if (write) {
-        datetime.day = (uint8_t)menu.draft[0];
-        datetime.month = (uint8_t)menu.draft[1];
-        datetime.year = (uint16_t)(APP_CLOCK_YEAR_MIN + menu.draft[2]);
+        if ((menu.changed_pairs & 2U) != 0U) {
+            datetime.month = (uint8_t)menu.draft[1];
+        }
+        if ((menu.changed_pairs & 4U) != 0U) {
+            datetime.year = (uint16_t)(APP_CLOCK_YEAR_MIN + menu.draft[2]);
+        }
+        days = app_clock_days_in_month(datetime.year, datetime.month);
+        if ((menu.changed_pairs & 1U) != 0U) {
+            datetime.day = (uint8_t)menu.draft[0];
+        } else if (datetime.day > days) {
+            /* An unedited day follows the RTC, limited by the new month. */
+            datetime.day = days;
+        }
     } else {
+        menu.preferred_day = datetime.day;
         menu.draft[0] = datetime.day;
         menu.draft[1] = datetime.month;
         menu.draft[2] = (uint16_t)(datetime.year - APP_CLOCK_YEAR_MIN);
@@ -593,18 +609,19 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
         app_ui_effect_reset();
         *value = next;
         menu.changed = true;
-        if (menu.group == MENU_TIME && value == &menu.draft[2]) {
-            menu.seconds_changed = true;
+        if (prv_menu_is_calendar()) {
+            menu.changed_pairs |= (uint8_t)(1U << field);
         }
         if (menu.group == MENU_LIGHT) {
             (void)prv_access_light(prv_menu_setting(), value, LIGHT_SETTING_PREVIEW);
-        } else if (menu.group == MENU_DATE && value != &menu.draft[0]) {
+        } else if (menu.group == MENU_DATE) {
             uint8_t days =
                 app_clock_days_in_month((uint16_t)(APP_CLOCK_YEAR_MIN + menu.draft[2]), (uint8_t)menu.draft[1]);
 
-            if (menu.draft[0] > days) {
-                menu.draft[0] = days;
+            if (field == 0U) {
+                menu.preferred_day = (uint8_t)next;
             }
+            menu.draft[0] = menu.preferred_day > days ? days : menu.preferred_day;
         }
     }
 }
@@ -666,7 +683,7 @@ static void prv_menu_ok(uint32_t now) {
         return;
     }
     menu.changed = false;
-    menu.seconds_changed = false;
+    menu.changed_pairs = 0U;
     if (menu.level == MENU_GROUPS) {
         menu.item = 0U;
     }

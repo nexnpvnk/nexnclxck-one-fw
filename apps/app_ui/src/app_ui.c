@@ -93,7 +93,12 @@ static bool save_pending;
 static bool night;
 static bool waking;
 static uint32_t wake_ms;
-static bool sync_on_release;
+
+static enum {
+    FN_IDLE,
+    FN_CLOCK_HELD,
+    FN_SYNC_ARMED,
+} fn_state;
 
 static const nixie_board_t* board;
 static const app_display_layout_t* layout;
@@ -332,7 +337,7 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
     app_ui_menu_reset();
     menu_frame_present = false;
     pending_menu_keys = 0U;
-    sync_on_release = false;
+    fn_state = FN_IDLE;
     app_light_set_indicator(NULL);
     screen_started_ms = bsp_time_ms();
     last_poll_ms = screen_started_ms - APP_UI_POLL_MS;
@@ -426,7 +431,7 @@ void app_ui_resume_time(uint32_t now) {
     wake_ms = now;
     app_ui_menu_reset();
     app_light_set_indicator(NULL);
-    sync_on_release = false;
+    fn_state = FN_IDLE;
     pending_menu_keys = 0U;
     screen = SCREEN_TIME;
     manual = false;
@@ -452,7 +457,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     key_mask = (uint8_t)(1U << key);
     arrow = key == APP_UI_KEY_LEFT || key == APP_UI_KEY_RIGHT;
     if (event == APP_UI_EVENT_PRESS) {
-        sync_on_release = false;
+        fn_state = FN_IDLE;
         if (night) {
             wake_ms = now;
             if (!waking) {
@@ -474,6 +479,8 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
         }
         if (app_ui_menu_active()) {
             app_ui_menu_input(key, event, now);
+        } else if (key == APP_UI_KEY_FN && screen == SCREEN_TIME) {
+            fn_state = FN_CLOCK_HELD;
         } else if (arrow) {
             prv_step_screen(key == APP_UI_KEY_RIGHT ? 1 : -1);
         }
@@ -497,7 +504,9 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     }
     /* Only clock synchronization deliberately waits for release after a long press. */
     if (!app_ui_menu_active() && key == APP_UI_KEY_FN && event == APP_UI_EVENT_LONG_PRESS) {
-        sync_on_release = screen == SCREEN_TIME;
+        if (fn_state == FN_CLOCK_HELD) {
+            fn_state = FN_SYNC_ARMED;
+        }
         return;
     }
     pending_menu_keys &= (uint8_t)~key_mask;
@@ -506,8 +515,8 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     } else if (key == APP_UI_KEY_OK) {
         app_ui_menu_open(now, event == APP_UI_EVENT_LONG_PRESS, options);
     } else {
-        if (sync_on_release) {
-            sync_on_release = false;
+        if (fn_state == FN_SYNC_ARMED) {
+            fn_state = FN_IDLE;
             if (!app_clock_round_minute()) {
                 return;
             }
@@ -879,7 +888,9 @@ static void prv_update_view(uint32_t now, bool can_render) {
     sample = app_bme280_get(&readings) ? &readings : NULL;
     automatic = options[SCREEN_TIME] != 0U && (!night || (!waking && options[UI_NIGHT_AUTO] != 0U));
     duration = manual ? APP_CFG_MANUAL_SCREEN_MS : (uint32_t)options[screen] * 1000U;
-    if (((manual || automatic) && (uint32_t)(now - screen_started_ms) >= duration) ||
+    if (((pending_menu_keys & (1U << APP_UI_KEY_FN)) == 0U &&
+         (manual || automatic) &&
+         (uint32_t)(now - screen_started_ms) >= duration) ||
         (!manual && !automatic && screen != SCREEN_TIME) ||
         !prv_screen_available(screen, date_valid, sample)) {
         if (manual || !automatic) {
