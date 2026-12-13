@@ -83,12 +83,13 @@ extern const char* const app_ui_exercise_names[APP_UI_EXERCISE_COUNT];
 app_ui_effect_settings_t app_ui_get_effect_settings(void);
 bool app_ui_set_effect_settings(const app_ui_effect_settings_t* settings);
 
-/* Foreground-only. Call after app_display_init(); geometry comes from the fixed
- * upper-board profile. A failed initialization disables UI; issue may be NULL. */
+/* Foreground-only. Call after app_display_init() even if it failed, so that
+ * independent preferences are restored. A failed initialization disables UI. */
 nixie_status_t app_ui_init(nixie_issue_t* issue);
 bool app_ui_is_night(void);
 void app_ui_request_save(void);
-/* Call outside display rendering, before the next HV service pass. */
+/* Call outside display rendering, before the next HV service pass.
+ * Returns false once if a write and its deferred retry both fail. */
 bool app_ui_save_pending(void);
 /* Foreground-only. can_render is the illumination state from app_display_process().
  * False suppresses normal rendering and clears any interrupted exercise frame.

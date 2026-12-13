@@ -115,9 +115,8 @@ void app_main(void) {
     (void)app_light_init(app_display_profile()->led_count);
     (void)app_hv_init();
 
-    if (app_display_init()) {
-        (void)app_ui_init(NULL);
-    }
+    (void)app_display_init();
+    (void)app_ui_init(NULL);
 
     if (!app_cli_init(&shell)) {
         while (1) {}

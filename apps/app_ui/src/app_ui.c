@@ -18,6 +18,7 @@
 
 #define APP_UI_SECONDS_PER_MINUTE 60U
 #define APP_UI_CATHODE_POLL_MS    10U
+#define UI_SAVE_RETRY_MS          1000U
 _Static_assert(
     APP_CFG_EXERCISE_STEP_MS >= APP_UI_CATHODE_POLL_MS && APP_CFG_EXERCISE_INTERVAL_MS > 0U,
     "Cathode exercise needs a positive interval and at least one poll per step"
@@ -75,21 +76,33 @@ _Static_assert(
 );
 _Static_assert(APP_CFG_RTC_TRIM_PPM >= -487 && APP_CFG_RTC_TRIM_PPM <= 488, "RTC trim outside the calibration range");
 
-static uint16_t options[UI_OPTION_COUNT] = {
-    [SCREEN_TIME] = APP_CFG_AUTO_TIME_S,
-    [SCREEN_DATE] = APP_CFG_AUTO_DATE_S,
-    [SCREEN_TEMPERATURE] = APP_CFG_AUTO_TEMPERATURE_S,
-    [SCREEN_HUMIDITY] = APP_CFG_AUTO_HUMIDITY_S,
-    [SCREEN_PRESSURE] = APP_CFG_AUTO_PRESSURE_S,
-    [UI_NIGHT_ENABLED] = APP_CFG_NIGHT_ENABLED,
-    [UI_NIGHT_START] = APP_CFG_NIGHT_START_HHMM,
-    [UI_NIGHT_END] = APP_CFG_NIGHT_END_HHMM,
-    [UI_NIGHT_DISPLAY] = APP_CFG_NIGHT_DISPLAY_PM,
-    [UI_NIGHT_LIGHT] = APP_CFG_NIGHT_LIGHT_BRIGHTNESS,
-    [UI_NIGHT_AUTO] = APP_CFG_NIGHT_AUTO_ENABLED,
+/* Keep the last confirmed values for peripherals that are unavailable this boot. */
+static preferences_t preferences = {
+    .options =
+        {
+            [SCREEN_TIME] = APP_CFG_AUTO_TIME_S,
+            [SCREEN_DATE] = APP_CFG_AUTO_DATE_S,
+            [SCREEN_TEMPERATURE] = APP_CFG_AUTO_TEMPERATURE_S,
+            [SCREEN_HUMIDITY] = APP_CFG_AUTO_HUMIDITY_S,
+            [SCREEN_PRESSURE] = APP_CFG_AUTO_PRESSURE_S,
+            [UI_NIGHT_ENABLED] = APP_CFG_NIGHT_ENABLED,
+            [UI_NIGHT_START] = APP_CFG_NIGHT_START_HHMM,
+            [UI_NIGHT_END] = APP_CFG_NIGHT_END_HHMM,
+            [UI_NIGHT_DISPLAY] = APP_CFG_NIGHT_DISPLAY_PM,
+            [UI_NIGHT_LIGHT] = APP_CFG_NIGHT_LIGHT_BRIGHTNESS,
+            [UI_NIGHT_AUTO] = APP_CFG_NIGHT_AUTO_ENABLED,
+        },
+    .brightness_pm = APP_CFG_DISPLAY_BRIGHTNESS_PM,
+    .sound = {.enabled = APP_CFG_SOUND_ENABLED, .volume_percent = APP_CFG_SOUND_VOLUME_PERCENT},
+    .primary = APP_CFG_LIGHT_PRIMARY,
+    .secondary = APP_CFG_LIGHT_SECONDARY,
+    .effect = APP_CFG_LIGHT_EFFECT,
+    .speed = APP_CFG_LIGHT_SPEED,
+    .brightness = APP_CFG_LIGHT_BRIGHTNESS,
 };
 
-static bool save_pending;
+static uint32_t save_failed_ms;
+static uint8_t save_attempts;
 static bool night;
 static bool waking;
 static uint32_t wake_ms;
@@ -213,7 +226,7 @@ static void prv_restore(void) {
     if (!found) {
         return;
     }
-    memcpy(options, saved.options, sizeof(options));
+    preferences = saved;
     (void)app_display_set_parameters(saved.brightness_pm, timing->refresh_rate_hz, timing->blanking_time_us);
     effects.effect = saved.transition;
     effects.points = saved.points_dots & ((1U << UI_POINTS_BITS) - 1U);
@@ -233,53 +246,67 @@ static void prv_restore(void) {
  * \brief           Queue one write after an accepted change from the UI or console
  */
 void app_ui_request_save(void) {
-    save_pending = true;
+    save_attempts = 2U;
 }
 
 /**
- * \brief           Save committed values when no lighting DMA transfer needs service
- * \return          False on a failed snapshot or Flash write
+ * \brief           Merge confirmed preferences from available modules and write only changed records
+ * \return          True if Flash already matches the record or the write succeeded
  */
-bool app_ui_save_pending(void) {
-    preferences_t saved;
+static bool prv_save_preferences(void) {
     preferences_t previous;
     app_light_status_t light;
     app_display_status_t display;
-    app_ui_effect_settings_t effects;
+    app_sound_settings_t sound;
+    app_ui_effect_settings_t effects = app_ui_get_effect_settings();
 
-    if (!save_pending || bsp_ws2812_is_busy()) {
-        return true;
+    if (app_display_get_status(&display)) {
+        preferences.brightness_pm = display.brightness_pm;
     }
-    save_pending = false;
-    if (!initialized ||
-        !app_display_get_status(&display) ||
-        !app_light_get_status(&light) ||
-        !app_sound_get_settings(&saved.sound)) {
-        return false;
-    }
-    memcpy(saved.options, options, sizeof(options));
-    saved.brightness_pm = display.brightness_pm;
-    saved.ppm = app_clock_get_status().trim_target_ppm;
-    effects = app_ui_get_effect_settings();
-    saved.transition = effects.effect;
-    saved.points_dots = effects.points | (effects.dots << UI_POINTS_BITS);
-    saved.exercise_seconds = effects.exercise;
+    preferences.ppm = app_clock_get_status().trim_target_ppm;
+    preferences.transition = effects.effect;
+    preferences.points_dots = effects.points | (effects.dots << UI_POINTS_BITS);
+    preferences.exercise_seconds = effects.exercise;
     if (effects.seconds != effects.effect) {
-        saved.exercise_seconds |= (uint8_t)((effects.seconds + 1U) << UI_EXERCISE_BITS);
+        preferences.exercise_seconds |= (uint8_t)((effects.seconds + 1U) << UI_EXERCISE_BITS);
     }
-    saved.effect = (uint8_t)light.effect;
-    saved.primary = light.primary;
-    saved.secondary = light.secondary;
-    saved.speed = light.speed;
-    saved.brightness = light.brightness;
-    if (bsp_settings_read(&previous, sizeof(previous)) && memcmp(&previous, &saved, sizeof(saved)) == 0) {
+    if (app_light_get_status(&light)) {
+        preferences.effect = (uint8_t)light.effect;
+        preferences.primary = light.primary;
+        preferences.secondary = light.secondary;
+        preferences.speed = light.speed;
+        preferences.brightness = light.brightness;
+    }
+    if (app_sound_get_settings(&sound)) {
+        preferences.sound = sound;
+    }
+    if (bsp_settings_read(&previous, sizeof(previous)) && memcmp(&previous, &preferences, sizeof(preferences)) == 0) {
         return true;
     }
 
     /* Single-bank Flash stalls instruction fetch, including the ADC and scan ISRs. */
     app_hv_pause_for_flash();
     (void)app_display_process(false);
-    return bsp_settings_write(&saved, sizeof(saved));
+    return bsp_settings_write(&preferences, sizeof(preferences));
+}
+
+/**
+ * \brief           Wait for lighting DMA and allow one delayed retry after a failed Flash write
+ * \return          False only when both attempts have failed
+ */
+bool app_ui_save_pending(void) {
+    if (save_attempts == 0U ||
+        (save_attempts == 1U && (uint32_t)(bsp_time_ms() - save_failed_ms) < UI_SAVE_RETRY_MS) ||
+        bsp_ws2812_is_busy()) {
+        return true;
+    }
+    if (prv_save_preferences()) {
+        save_attempts = 0U;
+        return true;
+    }
+    save_failed_ms = bsp_time_ms();
+    --save_attempts;
+    return save_attempts != 0U;
 }
 
 /**
@@ -296,6 +323,7 @@ bool app_ui_is_night(void) {
  * \param[in]       now: Monotonic time in milliseconds
  */
 static void prv_schedule(const app_clock_datetime_t* time, uint32_t now) {
+    const uint16_t* options = preferences.options;
     uint16_t start = options[UI_NIGHT_START];
     uint16_t end = options[UI_NIGHT_END];
     uint16_t hm = time->hour * 100U + time->minute;
@@ -323,6 +351,12 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
 
     initialized = false;
     view_started = false;
+    /* The clock, light and sound can operate even if the display failed. */
+    prv_restore();
+    screen_started_ms = bsp_time_ms();
+    if (app_clock_get(&time)) {
+        prv_schedule(&time, screen_started_ms);
+    }
     if (!app_display_get_status(&display_status)) {
         return prv_report(issue, NIXIE_NOT_READY, UINT8_MAX);
     }
@@ -339,7 +373,6 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
     pending_menu_keys = 0U;
     fn_state = FN_IDLE;
     app_light_set_indicator(NULL);
-    screen_started_ms = bsp_time_ms();
     last_poll_ms = screen_started_ms - APP_UI_POLL_MS;
     prv_defer_cathode_exercise(screen_started_ms);
     cathode_exercise.frame_present = false;
@@ -353,10 +386,6 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
             digit_dot_elements |= (uint16_t)(1U << element_idx);
             ++digit_dot_count;
         }
-    }
-    prv_restore();
-    if (app_clock_get(&time)) {
-        prv_schedule(&time, screen_started_ms);
     }
     initialized = true;
     return NIXIE_OK;
@@ -513,7 +542,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     if (app_ui_menu_active()) {
         app_ui_menu_input(key, event, now);
     } else if (key == APP_UI_KEY_OK) {
-        app_ui_menu_open(now, event == APP_UI_EVENT_LONG_PRESS, options);
+        app_ui_menu_open(now, event == APP_UI_EVENT_LONG_PRESS, preferences.options);
     } else {
         if (fn_state == FN_SYNC_ARMED) {
             fn_state = FN_IDLE;
@@ -862,6 +891,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
     app_bme280_readings_t readings;
     const app_bme280_readings_t* sample;
     const ledfx_rgb_t* indicator = NULL;
+    const uint16_t* options = preferences.options;
     app_display_frame_t frame = {.element_count = board->element_count};
     uint32_t duration;
     bool time_valid;
