@@ -8,10 +8,6 @@
 
 #define SHELL_DEVICE_NAME "nexnclxck"
 
-#if WSH_SHELL_HISTORY
-static WshShellHistory_t shell_history;
-#endif
-
 static const WshShellUser_t shell_users[] = {
     {
         .Login = "admin",
@@ -21,16 +17,6 @@ static const WshShellUser_t shell_users[] = {
         .Rights = WSH_SHELL_OPT_ACCESS_ANY | WSH_SHELL_OPT_ACCESS_ADMIN,
     },
 };
-
-#if WSH_SHELL_HISTORY
-static WshShellHistory_t prv_shell_history_read(void) {
-    return shell_history;
-}
-
-static void prv_shell_history_write(WshShellHistory_t history) {
-    shell_history = history;
-}
-#endif
 
 bool shell_init(WshShell_t* shell) {
     WSH_SHELL_RET_STATE_t ret;
@@ -48,7 +34,7 @@ bool shell_init(WshShell_t* shell) {
     }
 
 #if WSH_SHELL_HISTORY
-    WshShellHistory_Init(&shell->HistoryIO, prv_shell_history_read, prv_shell_history_write);
+    WshShellHistory_Init(&shell->HistoryIO, NULL, NULL);
 #endif
 
     return true;

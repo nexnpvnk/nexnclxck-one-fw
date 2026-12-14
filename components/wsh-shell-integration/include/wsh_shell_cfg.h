@@ -1,6 +1,8 @@
 #ifndef __WSH_SHELL_CFG_H
 #define __WSH_SHELL_CFG_H
 
+#include <unistd.h>
+
 #include "wsh_shell_types.h"
 
 /*
@@ -67,6 +69,7 @@
  */
 #define WSH_SHELL_HISTORY           1
 #define WSH_SHELL_HISTORY_BUFF_SIZE 128
+#define WSH_SHELL_HISTORY_RAM_ONLY 1   /* One volatile ring per console. */
 
 /*
  * ─────────────────────────────────────────────
@@ -103,7 +106,10 @@
  * Default shell command (executed at startup)
  * ─────────────────────────────────────────────
  */
-#define WSH_SHELL_DEF_COMMAND 1
+#define WSH_SHELL_DEF_COMMAND         1
+#define WSH_SHELL_CMD_USER_ENABLE     1
+#define WSH_SHELL_CMD_HISTORY_ENABLE  1
+#define WSH_SHELL_CMD_TOKENIZE_ENABLE 1
 
 /*
  * ─────────────────────────────────────────────
@@ -111,6 +117,12 @@
  * ─────────────────────────────────────────────
  */
 #define WSH_SHELL_SESSION 0
+
+/* All command tables and the shell share this layout. IDs and masks fit in a byte. */
+#define WSH_SHELL_COMPACT_OPTIONS 1
+#define WSH_SHELL_COMPACT_STATE   1
+#define WSH_SHELL_CLEAR_USED_ONLY 1
+#define WSH_SHELL_ANSI_EDIT       1 /* Single-row terminal with ANSI ICH and DCH. */
 
 /*
  * ─────────────────────────────────────────────
@@ -165,6 +177,15 @@ typedef enum { WSH_SHELL_CMD_GROUP_LIST } WSH_SHELL_CMD_GROUP_t;
  * Print helper macro
  * ─────────────────────────────────────────────
  */
+/* Drain pending log text first. Raw echo and ANSI sequences share the same
+ * BSP stdout writer and CR/LF state as formatted output. */
+#define WSH_SHELL_WRITE(data, len)                        \
+    do {                                                  \
+        if (fflush(stdout) == 0) {                        \
+            (void)write(STDOUT_FILENO, (data), (len));    \
+        }                                                 \
+    } while (0)
+
 #define WSH_SHELL_PRINT(_f_, ...)   \
     do {                            \
         printf(_f_, ##__VA_ARGS__); \
