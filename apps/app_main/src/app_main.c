@@ -143,11 +143,11 @@ void app_main(void) {
     while (1) {
         bool power_ready = app_hv_process();
         bool display_enabled = app_display_process(power_ready);
+        app_settings_result_t save;
 
         app_clock_process();
         app_alarm_process();
         app_input_process();
-        app_light_process();
         app_sound_process();
         app_ui_process(display_enabled);
         app_bme280_process();
@@ -161,7 +161,11 @@ void app_main(void) {
             shell_process(&shell, NULL);
 #endif /* APP_CLI_DEVICE_COMMANDS */
         }
-        if (!app_settings_process() && console) {
+        save = app_settings_process();
+        if (save != APP_SETTINGS_WAIT_LIGHT) {
+            app_light_process();
+        }
+        if (save == APP_SETTINGS_FAILED && console) {
             WSH_SHELL_PRINT_ERR("Settings not saved\n");
         }
     }

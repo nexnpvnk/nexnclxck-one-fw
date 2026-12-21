@@ -104,7 +104,14 @@ app_schedule_t* app_settings_schedule(void);
 const app_ui_effect_settings_t* app_settings_effects(void);
 bool app_settings_set_effects(const app_ui_effect_settings_t* settings);
 void app_settings_request_save(void);
-/* Service at the end of the foreground loop. False once after both attempts fail. */
-bool app_settings_process(void);
+
+typedef enum {
+    APP_SETTINGS_READY,      /*!< Lighting may submit the next frame. */
+    APP_SETTINGS_WAIT_LIGHT, /*!< Let the active transfer and latch finish before writing. */
+    APP_SETTINGS_FAILED,     /*!< Both write attempts failed. Report once. */
+} app_settings_result_t;
+
+/* Call after processing commands and before submitting the next lighting frame. */
+app_settings_result_t app_settings_process(void);
 
 #endif /* APP_SETTINGS_H */

@@ -210,19 +210,21 @@ static bool prv_save_preferences(void) {
 
 /**
  * \brief           Wait for lighting DMA and allow one delayed retry after a failed Flash write
- * \return          False only when both attempts have failed
+ * \return          Whether lighting must yield or the final attempt failed
  */
-bool app_settings_process(void) {
-    if (save_attempts == 0U ||
-        (save_attempts == 1U && (uint32_t)(bsp_time_ms() - save_failed_ms) < SAVE_RETRY_MS) ||
-        bsp_ws2812_is_busy()) {
-        return true;
+app_settings_result_t app_settings_process(void) {
+    if (save_attempts == 0U || (save_attempts == 1U && (uint32_t)(bsp_time_ms() - save_failed_ms) < SAVE_RETRY_MS)) {
+        return APP_SETTINGS_READY;
+    }
+    /* Checking the transport also services stuck DMA and the latch timeout. */
+    if (bsp_ws2812_is_busy()) {
+        return APP_SETTINGS_WAIT_LIGHT;
     }
     if (prv_save_preferences()) {
         save_attempts = 0U;
-        return true;
+        return APP_SETTINGS_READY;
     }
     save_failed_ms = bsp_time_ms();
     --save_attempts;
-    return save_attempts != 0U;
+    return save_attempts == 0U ? APP_SETTINGS_FAILED : APP_SETTINGS_READY;
 }
