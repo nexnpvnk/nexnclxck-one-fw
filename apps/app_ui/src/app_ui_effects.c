@@ -564,7 +564,7 @@ nixie_status_t app_ui_effect_present(
             }
         }
     }
-    result = app_display_present(&frame);
+    result = app_ui_publish(&frame);
     if (result == NIXIE_OK) {
         memcpy(transition.previous, target->symbols, sizeof(transition.previous));
         transition.view = view;

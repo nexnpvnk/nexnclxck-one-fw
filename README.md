@@ -3,7 +3,8 @@
 [Русский](README_RU.md) · [Documentation in Russian](docs/README.md)
 
 Nixie clock firmware for the STM32F051R8 (64 KiB Flash, 8 KiB RAM).
-The clock supports button controls, automatic screen cycling, night mode,
+The clock supports button controls, a countdown timer, a daily alarm,
+an optional hourly chime, automatic screen cycling, night mode,
 cathode exercise, WS2812 lighting and an optional BME280 sensor.
 The repository also documents the MCU project template being developed alongside the clock.
 

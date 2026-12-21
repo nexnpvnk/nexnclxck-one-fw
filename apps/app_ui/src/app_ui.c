@@ -101,6 +101,35 @@ static preferences_t preferences = {
     .brightness = APP_CFG_LIGHT_BRIGHTNESS,
 };
 
+/* The last options word stores night auto in bit 0, chime in bit 1,
+ * alarm enable in bit 2 and decimal HHMM + 1 in bits 3..15. */
+_Static_assert(APP_CFG_ALARM_HHMM <= 2359U && APP_CFG_ALARM_HHMM % 100U < 60U, "Invalid alarm time");
+_Static_assert(APP_CFG_ALERT_DARK_PM > 0U && APP_CFG_ALERT_DARK_PM <= NIXIE_BRIGHTNESS_MAX, "Invalid alert level");
+_Static_assert(
+    APP_CFG_ALERT_TONE_MS < 1000U && APP_CFG_CHIME_TONE_MS <= APP_SOUND_MAX_DURATION_MS,
+    "Signals must fit the buzzer and leave a gap between pulses"
+);
+
+static ui_alert_settings_t alerts = {
+    .hhmm = APP_CFG_ALARM_HHMM,
+    .enabled = APP_CFG_ALARM_ENABLED,
+    .chime = APP_CFG_CHIME_ENABLED,
+};
+
+static struct {
+    uint32_t remaining_ms; /*!< Unexpired duration at the last update, zero when idle. */
+    uint32_t updated_ms;   /*!< Monotonic reference independent of RTC edits. */
+    bool paused;           /*!< Keep the fractional second across pauses. */
+    bool visible;          /*!< The countdown owns the display and buttons. */
+} timer;
+
+static struct {
+    uint32_t started_ms; /*!< Start of the current alert. */
+    uint32_t pulse_ms;   /*!< Last audible pulse. */
+    uint16_t value;      /*!< Alarm HHMM or 0000 for timer expiry. */
+    bool active;         /*!< Suppress other UI actions until dismissal. */
+} alert;
+
 static uint32_t save_failed_ms;
 static uint8_t save_attempts;
 static bool night;
@@ -227,6 +256,14 @@ static void prv_restore(void) {
         return;
     }
     preferences = saved;
+    if (saved.options[UI_NIGHT_AUTO] >= 8U) {
+        uint16_t packed = saved.options[UI_NIGHT_AUTO];
+
+        alerts.chime = (packed & 2U) != 0U;
+        alerts.enabled = (packed & 4U) != 0U;
+        alerts.hhmm = (packed >> 3U) - 1U;
+    }
+    preferences.options[UI_NIGHT_AUTO] &= 1U;
     (void)app_display_set_parameters(saved.brightness_pm, timing->refresh_rate_hz, timing->blanking_time_us);
     effects.effect = saved.transition;
     effects.points = saved.points_dots & ((1U << UI_POINTS_BITS) - 1U);
@@ -255,6 +292,7 @@ void app_ui_request_save(void) {
  */
 static bool prv_save_preferences(void) {
     preferences_t previous;
+    preferences_t record;
     app_light_status_t light;
     app_display_status_t display;
     app_sound_settings_t sound;
@@ -280,14 +318,19 @@ static bool prv_save_preferences(void) {
     if (app_sound_get_settings(&sound)) {
         preferences.sound = sound;
     }
-    if (bsp_settings_read(&previous, sizeof(previous)) && memcmp(&previous, &preferences, sizeof(preferences)) == 0) {
+    record = preferences;
+    if (alerts.chime || alerts.enabled || alerts.hhmm != APP_CFG_ALARM_HHMM) {
+        record.options[UI_NIGHT_AUTO] |=
+            (alerts.chime ? 2U : 0U) | (alerts.enabled ? 4U : 0U) | ((alerts.hhmm + 1U) << 3U);
+    }
+    if (bsp_settings_read(&previous, sizeof(previous)) && memcmp(&previous, &record, sizeof(record)) == 0) {
         return true;
     }
 
     /* Single-bank Flash stalls instruction fetch, including the ADC and scan ISRs. */
     app_hv_pause_for_flash();
     (void)app_display_process(false);
-    return bsp_settings_write(&preferences, sizeof(preferences));
+    return bsp_settings_write(&record, sizeof(record));
 }
 
 /**
@@ -327,11 +370,18 @@ static void prv_schedule(const app_clock_datetime_t* time, uint32_t now) {
     uint16_t start = options[UI_NIGHT_START];
     uint16_t end = options[UI_NIGHT_END];
     uint16_t hm = time->hour * 100U + time->minute;
+    bool was_night = night;
     bool was_dim = night && !waking;
 
     night = options[UI_NIGHT_ENABLED] != 0U && (start <= end ? hm >= start && hm < end : hm >= start || hm < end);
-    if (!night || (uint32_t)(now - wake_ms) >= APP_CFG_NIGHT_WAKE_MS) {
+    if (night && app_ui_menu_active()) {
+        waking = true;
+        wake_ms = now;
+    } else if (!night || (uint32_t)(now - wake_ms) >= APP_CFG_NIGHT_WAKE_MS) {
         waking = false;
+    }
+    if (night && !was_night) {
+        app_sound_cancel();
     }
     if (was_dim != (night && !waking)) {
         screen = SCREEN_TIME;
@@ -457,6 +507,7 @@ static void prv_step_screen(int8_t direction) {
  * \param[in]       now: Monotonic time in milliseconds
  */
 void app_ui_resume_time(uint32_t now) {
+    timer.visible = false;
     wake_ms = now;
     app_ui_menu_reset();
     app_light_set_indicator(NULL);
@@ -467,6 +518,60 @@ void app_ui_resume_time(uint32_t now) {
     view_started = true;
     screen_started_ms = now;
     last_poll_ms = now - APP_UI_POLL_MS;
+}
+
+/**
+ * \brief           Start a countdown or return to an existing one without changing its deadline
+ * \param[in]       now: Monotonic timestamp in milliseconds
+ * \param[in]       seconds: Duration in seconds, zero to show an existing timer
+ * \return          Whether a timer is available
+ */
+bool app_ui_timer_open(uint32_t now, uint16_t seconds) {
+    if (seconds != 0U) {
+        timer.remaining_ms = (uint32_t)seconds * 1000U;
+        timer.updated_ms = now;
+        timer.paused = false;
+    }
+    if (timer.remaining_ms == 0U) {
+        return false;
+    }
+    app_ui_resume_time(now);
+    timer.visible = true;
+    return true;
+}
+
+/**
+ * \brief           Account for elapsed time before pausing or polling the countdown
+ * \param[in]       now: Monotonic timestamp in milliseconds
+ * \return          True once when the countdown expires
+ */
+static bool prv_timer_expired(uint32_t now) {
+    uint32_t elapsed = now - timer.updated_ms;
+
+    if (timer.paused || timer.remaining_ms == 0U) {
+        return false;
+    }
+    timer.updated_ms = now;
+    timer.remaining_ms = elapsed < timer.remaining_ms ? timer.remaining_ms - elapsed : 0U;
+    return timer.remaining_ms == 0U;
+}
+
+/**
+ * \brief           Give an alert exclusive control of the display and consume held keys
+ * \param[in]       now: Monotonic timestamp in milliseconds
+ * \param[in]       value: Alarm time or zero for an expired timer
+ */
+static void prv_ring(uint32_t now, uint16_t value) {
+    app_ui_resume_time(now);
+    prv_defer_cathode_exercise(now);
+    if (night) {
+        waking = false;
+        app_light_set_limit((uint8_t)preferences.options[UI_NIGHT_LIGHT]);
+    }
+    alert.active = true;
+    alert.started_ms = now;
+    alert.pulse_ms = now - 1000U;
+    alert.value = value;
 }
 
 /**
@@ -485,6 +590,14 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     now = bsp_time_ms();
     key_mask = (uint8_t)(1U << key);
     arrow = key == APP_UI_KEY_LEFT || key == APP_UI_KEY_RIGHT;
+    if (alert.active) {
+        if (event == APP_UI_EVENT_PRESS) {
+            alert.active = false;
+            app_sound_cancel();
+            app_ui_resume_time(now);
+        }
+        return;
+    }
     if (event == APP_UI_EVENT_PRESS) {
         fn_state = FN_IDLE;
         if (night) {
@@ -492,7 +605,9 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
             if (!waking) {
                 waking = true;
                 app_light_set_limit(UINT8_MAX);
-                app_ui_resume_time(now);
+                if (!timer.visible) {
+                    app_ui_resume_time(now);
+                }
                 return;
             }
         }
@@ -506,8 +621,14 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
         if (!arrow) {
             pending_menu_keys |= key_mask;
         }
+        if (timer.visible) {
+            return;
+        }
         if (app_ui_menu_active()) {
             app_ui_menu_input(key, event, now);
+            if (arrow) {
+                return; /* The menu may play a preview at the draft volume. */
+            }
         } else if (key == APP_UI_KEY_FN && screen == SCREEN_TIME) {
             fn_state = FN_CLOCK_HELD;
         } else if (arrow) {
@@ -528,6 +649,21 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
         return;
     }
     last_poll_ms = now - APP_UI_POLL_MS;
+    if (timer.visible) {
+        pending_menu_keys &= (uint8_t)~key_mask;
+        if (prv_timer_expired(now)) {
+            prv_ring(now, 0U);
+        } else if (key == APP_UI_KEY_FN || event == APP_UI_EVENT_LONG_PRESS) {
+            if (key == APP_UI_KEY_OK) {
+                timer.remaining_ms = 0U;
+            }
+            app_ui_resume_time(now);
+        } else {
+            timer.updated_ms = now;
+            timer.paused = !timer.paused;
+        }
+        return;
+    }
     if (event == APP_UI_EVENT_LONG_PRESS && !night) {
         (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_SOUND_LONG_MS);
     }
@@ -542,7 +678,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     if (app_ui_menu_active()) {
         app_ui_menu_input(key, event, now);
     } else if (key == APP_UI_KEY_OK) {
-        app_ui_menu_open(now, event == APP_UI_EVENT_LONG_PRESS, preferences.options);
+        app_ui_menu_open(now, event == APP_UI_EVENT_LONG_PRESS, preferences.options, &alerts);
     } else {
         if (fn_state == FN_SYNC_ARMED) {
             fn_state = FN_IDLE;
@@ -693,12 +829,35 @@ static bool prv_render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, 
 }
 
 /**
+ * \brief           Publish the frame and synchronize LEDs only to accepted digit content
+ * \param[in]       frame: Candidate including both pulses of a crossfade
+ * \return          Display publication status
+ */
+nixie_status_t app_ui_publish(const app_display_frame_t* frame) {
+    nixie_status_t status = app_display_present(frame);
+    uint16_t visible = 0U;
+
+    if (status == NIXIE_OK) {
+        for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
+            uint8_t element = layout->digits[idx];
+
+            if ((frame->blend < UINT8_MAX && frame->symbols[element] < NIXIE_DIGIT_COUNT) ||
+                (frame->blend != 0U && frame->blend_symbols[element] < NIXIE_DIGIT_COUNT)) {
+                visible |= layout->digit_led_masks[idx];
+            }
+        }
+        app_light_set_visible(visible);
+    }
+    return status;
+}
+
+/**
  * \brief           Present a non-animated frame and track temporary display content
  * \param[in]       frame: Logical display content.
  * \return          True when the display accepted the frame
  */
 bool app_ui_present_view(const app_display_frame_t* frame) {
-    nixie_status_t result = app_display_present(frame);
+    nixie_status_t result = app_ui_publish(frame);
 
     if (result == NIXIE_OK || result == NIXIE_NOT_READY) {
         cathode_exercise.frame_present = false;
@@ -744,6 +903,8 @@ nixie_status_t app_ui_request_cathode_exercise(void) {
     if (cathode_exercise.requested ||
         cathode_exercise.frame_present ||
         manual ||
+        timer.visible ||
+        alert.active ||
         app_ui_menu_active() ||
         pending_menu_keys != 0U) {
         return NIXIE_BUSY;
@@ -862,7 +1023,7 @@ static bool prv_run_cathode_exercise(uint32_t now) {
     frame = (app_display_frame_t){.element_count = board->element_count};
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
     prv_exercise_frame(&frame, mode, step, symbols);
-    result = app_display_present(&frame);
+    result = app_ui_publish(&frame);
     if (result == NIXIE_BUSY) {
         /* The frame has not been accepted yet. Retry this step at the next poll. */
         return true;
@@ -886,6 +1047,87 @@ static bool prv_run_cathode_exercise(uint32_t now) {
     return true;
 }
 
+/**
+ * \brief           Observe calendar minute changes independently of the visible screen
+ * \param[in]       time: Valid local date and time
+ * \param[in]       now: Monotonic timestamp in milliseconds
+ */
+static void prv_minute_events(const app_clock_datetime_t* time, uint32_t now) {
+    static uint16_t previous = UINT16_MAX;
+    static uint32_t last_alarm;
+    static uint32_t last_chime;
+    uint16_t hhmm = time->hour * 100U + time->minute;
+    uint16_t before = previous;
+    uint32_t date;
+    uint32_t stamp;
+
+    if (hhmm == previous) {
+        return;
+    }
+    previous = hhmm;
+    if (before == UINT16_MAX) {
+        return; /* No replay on boot in the middle of a minute. */
+    }
+    date = ((uint32_t)time->year * 13U + time->month) * 32U + time->day;
+    stamp = (date << 12U) | hhmm;
+    if (alerts.enabled && hhmm == alerts.hhmm && last_alarm != stamp) {
+        last_alarm = stamp;
+        prv_ring(now, hhmm);
+    }
+    if (time->minute == 0U &&
+        time->second == 0U &&
+        before % 100U == 59U &&
+        (before / 100U + 1U) % 24U == time->hour &&
+        last_chime != stamp) {
+        last_chime = stamp;
+        if (alerts.chime && !night && !alert.active) {
+            (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_CHIME_TONE_MS);
+        }
+    }
+}
+
+/**
+ * \brief           Generate short audible pulses and a flashing four-digit notification
+ * \param[in]       now: Monotonic timestamp in milliseconds
+ * \param[in]       can_render: Whether the display is available
+ */
+static void prv_show_countdown_or_alert(uint32_t now, bool can_render) {
+    app_display_frame_t frame = {.element_count = board->element_count};
+    app_display_status_t display;
+    uint16_t seconds = (timer.remaining_ms + 999U) / 1000U;
+    uint16_t value = alert.active ? alert.value : (seconds / 60U) * 100U + seconds % 60U;
+    uint16_t limit = night && !waking ? preferences.options[UI_NIGHT_DISPLAY] : NIXIE_BRIGHTNESS_MAX;
+
+    if (alert.active && !night && now - alert.pulse_ms >= 1000U) {
+        alert.pulse_ms = now;
+        (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_ALERT_TONE_MS);
+    }
+    if (!can_render) {
+        return;
+    }
+    memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
+    if (!alert.active || (now - alert.started_ms) % 1000U < 500U) {
+        app_ui_put_pair(frame.symbols, 0U, value / 100U);
+        app_ui_put_pair(frame.symbols, APP_UI_DIGITS_PER_PAIR, value % 100U);
+        app_ui_set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_BOTTOM);
+        if (alert.active || !timer.paused) {
+            app_ui_set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_TOP);
+        }
+    }
+    /* Respect the working brightness except when an alert would be invisible. */
+    if (alert.active && (limit == 0U || (app_display_get_status(&display) && display.brightness_pm == 0U))) {
+        frame.use_profile_output = true;
+        limit = APP_CFG_ALERT_DARK_PM;
+    }
+    frame.dimming_pm = NIXIE_BRIGHTNESS_MAX - limit;
+    (void)app_ui_present_view(&frame);
+}
+
+/**
+ * \brief           Poll the clock and countdown even while the menu or an alert owns the display
+ * \param[in]       now: Monotonic timestamp in milliseconds
+ * \param[in]       can_render: Whether the display is available
+ */
 static void prv_update_view(uint32_t now, bool can_render) {
     app_clock_datetime_t datetime;
     app_bme280_readings_t readings;
@@ -894,12 +1136,34 @@ static void prv_update_view(uint32_t now, bool can_render) {
     const uint16_t* options = preferences.options;
     app_display_frame_t frame = {.element_count = board->element_count};
     uint32_t duration;
-    bool time_valid;
-    bool date_valid;
+    bool time_valid = false;
+    bool snapshot = prv_read_clock(&datetime, &time_valid);
+    bool date_valid = snapshot && time_valid && app_clock_datetime_is_valid(&datetime);
     bool automatic;
     bool formatted = true;
 
-    if (!prv_read_clock(&datetime, &time_valid)) {
+    if (snapshot && time_valid) {
+        prv_schedule(&datetime, now);
+    }
+    if (prv_timer_expired(now)) {
+        prv_ring(now, 0U);
+    }
+    if (date_valid) {
+        prv_minute_events(&datetime, now);
+    }
+    if (alert.active && now - alert.started_ms >= APP_CFG_ALERT_DURATION_MS) {
+        alert.active = false;
+        app_sound_cancel();
+        app_ui_resume_time(now);
+    }
+    if (alert.active || timer.visible) {
+        prv_show_countdown_or_alert(now, can_render);
+        return;
+    }
+    if (app_ui_menu_active() || !view_started) {
+        return;
+    }
+    if (!snapshot) {
         if (can_render) {
             if (transition_frame_present) {
                 app_ui_effect_reset();
@@ -908,13 +1172,9 @@ static void prv_update_view(uint32_t now, bool can_render) {
         }
         return;
     }
-    if (time_valid) {
-        prv_schedule(&datetime, now);
-    }
     if (can_render && !night && prv_run_cathode_exercise(now)) {
         return;
     }
-    date_valid = time_valid && app_clock_datetime_is_valid(&datetime);
     sample = app_bme280_get(&readings) ? &readings : NULL;
     automatic = options[SCREEN_TIME] != 0U && (!night || (!waking && options[UI_NIGHT_AUTO] != 0U));
     duration = manual ? APP_CFG_MANUAL_SCREEN_MS : (uint32_t)options[screen] * 1000U;
@@ -1022,6 +1282,7 @@ void app_ui_process(bool can_render) {
     }
     now = bsp_time_ms();
     if (!can_render) {
+        app_light_set_visible(0U);
         app_light_set_indicator(NULL);
         prv_defer_cathode_exercise(now);
         app_ui_effect_reset();
@@ -1034,13 +1295,12 @@ void app_ui_process(bool can_render) {
         last_poll_ms = now - APP_UI_POLL_MS;
     }
     poll_ms = cathode_exercise.next_step != 0U ? APP_UI_CATHODE_POLL_MS : APP_UI_POLL_MS;
-    poll = view_started && (uint32_t)(now - last_poll_ms) >= poll_ms;
+    poll = (uint32_t)(now - last_poll_ms) >= poll_ms;
     if (poll) {
         last_poll_ms = now;
+        prv_update_view(now, can_render);
     }
     if (app_ui_menu_active()) {
         app_ui_menu_process(now, poll, can_render);
-    } else if (poll) {
-        prv_update_view(now, can_render);
     }
 }

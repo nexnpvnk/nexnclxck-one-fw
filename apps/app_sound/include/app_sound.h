@@ -24,6 +24,9 @@ bool app_sound_set_settings(const app_sound_settings_t* settings);
  * or the arguments are invalid. */
 bool app_sound_beep(uint32_t frequency_hz, uint32_t duration_ms);
 
+/* Sample the edited level without changing the committed preference. */
+void app_sound_preview_volume(uint8_t volume, uint32_t frequency_hz, uint32_t duration_ms);
+
 /* Cancel only an active application-generated tone.
  * Does not affect a manually enabled buzzer. */
 void app_sound_cancel(void);

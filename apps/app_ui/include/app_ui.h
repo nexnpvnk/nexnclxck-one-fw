@@ -103,8 +103,10 @@ nixie_status_t app_ui_request_cathode_exercise(void);
  * LEFT/RIGHT browse normal views. OK opens settings. Short FN returns to time.
  * Release a long FN on the clock screen to synchronize to the nearest minute.
  * Hold OK on the clock for quick brightness, or in the group list for service.
- * The calendar cursor selects pairs. Long OK applies a draft and long FN exits.
- * Quick brightness also accepts short OK to apply and short FN to cancel. */
+ * Arrows edit immediately. OK advances a field or accepts a scalar. Long OK
+ * applies the draft, FN discards it and long FN exits. During countdown,
+ * OK toggles pause, long OK resets and FN hides it. A press dismisses an
+ * active alarm or timer alert without performing the ordinary button action. */
 void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event);
 
 #endif /* APP_UI_H */

@@ -44,6 +44,11 @@
 #define APP_CFG_SOUND_VOLUME_PERCENT      5U
 #define APP_CFG_RTC_TRIM_PPM              0
 
+/* Daily alarm and hourly signal. The countdown is volatile. */
+#define APP_CFG_ALARM_HHMM                700U
+#define APP_CFG_ALARM_ENABLED             0U
+#define APP_CFG_CHIME_ENABLED             0U
+
 /* Startup and behavior parameters below are never stored in Flash. */
 #define APP_CFG_HV_TARGET_V               180U
 #define APP_CFG_BME280_SAMPLE_INTERVAL_MS 250U
@@ -60,17 +65,21 @@
 #define APP_CFG_SOUND_STARTUP_MS          100U
 #define APP_CFG_SOUND_RESET_MS            500U
 
+#define APP_CFG_ALERT_DARK_PM             50U
+#define APP_CFG_ALERT_DURATION_MS         60000U
+#define APP_CFG_ALERT_TONE_MS             350U
+#define APP_CFG_CHIME_TONE_MS             200U
+
 /* Input, manual viewing and menu timeouts. */
 #define APP_CFG_RESET_HOLD_MS             10000U
 #define APP_CFG_LONG_PRESS_MS             1000U
 #define APP_CFG_MANUAL_SCREEN_MS          10000U
 #define APP_CFG_NIGHT_WAKE_MS             30000U
 #define APP_CFG_MENU_TIMEOUT_MS           30000U
-#define APP_CFG_QUICK_BRIGHTNESS_STEP_PM  50U
+#define APP_CFG_QUICK_STEP_PERCENT        5U
 #define APP_CFG_EFFECT_PREVIEW_DELAY_MS   650U
 #define APP_CFG_MENU_ERROR_MS             800U
-#define APP_CFG_MENU_SELECT_FADE_MS       1500U
-#define APP_CFG_MENU_ADJUST_FADE_MS       500U
+#define APP_CFG_MENU_FADE_MS              900U
 
 /* Arrow key repeat and acceleration while editing a value. */
 #define APP_CFG_REPEAT_DELAY_MS           400U

@@ -27,6 +27,7 @@ static bsp_ws2812_rgb_t last_sent[BSP_WS2812_MAX_LEDS];
 static ledfx_config_t config;
 static app_light_status_t preview;
 static uint16_t focus_mask;
+static uint16_t visible_mask;
 static bool preview_active;
 
 static uint64_t effect_elapsed_ms;
@@ -204,6 +205,17 @@ void app_light_set_limit(uint8_t limit) {
 }
 
 /**
+ * \brief           Mask the final output without restarting the current effect
+ * \param[in]       leds: Chain positions under active digits
+ */
+void app_light_set_visible(uint16_t leds) {
+    if (visible_mask != leds) {
+        visible_mask = leds;
+        dirty = true;
+    }
+}
+
+/**
  * \brief           Override the rendered color without changing the saved effect or its phase
  * \param[in]       color: Sensor color to copy or `NULL` to remove it
  */
@@ -331,7 +343,9 @@ void app_light_process(void) {
             ledfx_rgb_t color = pixels[idx];
             uint8_t pixel_level = level;
 
-            if (focus_mask != 0U) {
+            if ((visible_mask & (1U << idx)) == 0U) {
+                pixel_level = 0U;
+            } else if (focus_mask != 0U) {
                 if ((focus_mask & (1U << idx)) != 0U) {
                     color = rendered.primary;
                 } else {

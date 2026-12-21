@@ -29,13 +29,21 @@ enum {
     UI_OPTION_COUNT,
 };
 
+typedef struct {
+    uint16_t hhmm; /*!< Local alarm time in decimal HHMM. */
+    bool enabled;  /*!< Ring daily. */
+    bool chime;    /*!< Signal the top of each hour. */
+} ui_alert_settings_t;
+
 bool app_ui_menu_active(void);
 void app_ui_menu_reset(void);
-void app_ui_menu_open(uint32_t now, bool quick, uint16_t* options);
+void app_ui_menu_open(uint32_t now, bool quick, uint16_t* options, ui_alert_settings_t* alerts);
 void app_ui_menu_input(app_ui_key_t key, app_ui_event_t event, uint32_t now);
 void app_ui_menu_process(uint32_t now, bool poll, bool can_render);
 
 void app_ui_resume_time(uint32_t now);
+bool app_ui_timer_open(uint32_t now, uint16_t seconds);
+nixie_status_t app_ui_publish(const app_display_frame_t* frame);
 bool app_ui_present_view(const app_display_frame_t* frame);
 void app_ui_set_point(uint8_t* symbols, uint8_t point);
 void app_ui_put_pair(uint8_t* symbols, uint8_t position, uint8_t value);
