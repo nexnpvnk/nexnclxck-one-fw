@@ -125,6 +125,7 @@ typedef struct {
 
 _Static_assert(SETTING_NIGHT_ENABLED - SETTING_AUTO_TIME == SCREEN_COUNT, "One duration per screen");
 _Static_assert(SETTING_TIMER - SETTING_AUTO_TIME == UI_OPTION_COUNT, "Menu and stored options must match");
+_Static_assert(LEDFX_EFFECT_COUNT <= NIXIE_DIGIT_COUNT, "Each lighting preview code must fit one tube");
 
 static const struct {
     uint8_t first;
@@ -956,16 +957,22 @@ static void prv_show_menu(uint32_t now) {
         /* The five-digit service value scrolls left on Base at the highest place. */
         uint8_t shift = menu.cursor >= layout->digit_count ? 1U : 0U;
         uint8_t visible = digits > layout->digit_count ? layout->digit_count : digits;
+        bool preview_ready = menu.direction == 0 && now - menu.focus_ms >= APP_CFG_EFFECT_PREVIEW_DELAY_MS;
 
+        if (setting == SETTING_LIGHT_EFFECT && preview_ready) {
+            /* A digit on every tube exposes the full LED chain through the normal visibility mask. */
+            for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
+                frame.symbols[layout->digits[idx]] = (uint8_t)value;
+            }
+            (void)app_ui_present_view(&frame, true);
+            return;
+        }
         if (setting == SETTING_DISPLAY_BRIGHTNESS || setting == SETTING_NIGHT_DISPLAY) {
             /* Keep zero readable so the user can always get back to a lit setting. */
             if (menu.draft[0] != 0U) {
                 frame.dimming_pm = NIXIE_BRIGHTNESS_MAX - menu.draft[0];
             }
-        } else if (setting >= SETTING_DISPLAY_EFFECT &&
-                   setting <= SETTING_DISPLAY_SECONDS &&
-                   menu.direction == 0 &&
-                   now - menu.focus_ms >= APP_CFG_EFFECT_PREVIEW_DELAY_MS) {
+        } else if (setting >= SETTING_DISPLAY_EFFECT && setting <= SETTING_DISPLAY_SECONDS && preview_ready) {
             /* Keep unrelated animations still so the selected effect is easy to see. */
             app_ui_effect_settings_t draft = {
                 .effect = APP_UI_EFFECT_NORMAL,
