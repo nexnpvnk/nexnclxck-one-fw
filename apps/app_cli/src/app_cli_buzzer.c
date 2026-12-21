@@ -4,8 +4,8 @@
 #include <stdint.h>
 
 #include "app_cli_args.h"
+#include "app_settings.h"
 #include "app_sound.h"
-#include "app_ui.h"
 #include "bsp_buzzer.h"
 #include "wsh_shell.h"
 
@@ -90,7 +90,7 @@ static WSH_SHELL_RET_STATE_t prv_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     if (has_volume) {
-        app_ui_request_save();
+        app_settings_request_save();
     }
     return prv_print_status();
 }

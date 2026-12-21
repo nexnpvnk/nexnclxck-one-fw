@@ -10,6 +10,7 @@
 #include "app_hv.h"
 #include "app_input.h"
 #include "app_light.h"
+#include "app_settings.h"
 #include "app_sound.h"
 #include "app_ui.h"
 
@@ -111,6 +112,7 @@ void app_main(void) {
     (void)app_hv_init();
 
     (void)app_display_init();
+    app_settings_init();
     (void)app_ui_init(NULL);
 
     (void)bsp_i2c_init();
@@ -138,7 +140,7 @@ void app_main(void) {
             shell_process(&shell, NULL);
 #endif /* APP_CLI_DEVICE_COMMANDS */
         }
-        if (!app_ui_save_pending() && console) {
+        if (!app_settings_process() && console) {
             WSH_SHELL_PRINT_ERR("Settings not saved\n");
         }
     }

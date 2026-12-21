@@ -5,6 +5,7 @@
 
 #include "app_cli_args.h"
 #include "app_display.h"
+#include "app_settings.h"
 #include "app_ui.h"
 #include "wsh_shell.h"
 
@@ -180,7 +181,7 @@ static WSH_SHELL_RET_STATE_t prv_handler(
         return WSH_SHELL_RET_STATE_ERROR;
     }
     if (brightness_pm != current.brightness_pm) {
-        app_ui_request_save();
+        app_settings_request_save();
     }
     return prv_print_status();
 }
@@ -234,7 +235,7 @@ static WSH_SHELL_RET_STATE_t prv_effect_handler(
     void* ctx
 ) {
     const app_display_layout_t* layout = app_display_profile()->layout;
-    app_ui_effect_settings_t settings = app_ui_get_effect_settings();
+    app_ui_effect_settings_t settings = *app_settings_effects();
     const char* values[EFFECT_END];
     app_cli_args_result_t result = app_cli_collect_args(cmd, argc, argv, ctx, values, WSH_SHELL_ARR_LEN(values));
 
@@ -253,7 +254,7 @@ static WSH_SHELL_RET_STATE_t prv_effect_handler(
             WSH_SHELL_PRINT_ERR("Display effects unavailable\n");
             return WSH_SHELL_RET_STATE_ERROR;
         }
-        app_ui_request_save();
+        app_settings_request_save();
     }
     WSH_SHELL_PRINT_SYS(
         "Mode         : %s\n"

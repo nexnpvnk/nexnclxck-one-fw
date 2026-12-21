@@ -5,7 +5,7 @@
 
 #include "app_cli_args.h"
 #include "app_clock.h"
-#include "app_ui.h"
+#include "app_settings.h"
 #include "wsh_shell.h"
 
 enum { OPT_DEFAULT, OPT_HELP, OPT_DATE, OPT_TIME, OPT_PPM, OPT_ERROR, OPT_DAYS, OPT_END };
@@ -201,7 +201,7 @@ static WSH_SHELL_RET_STATE_t prv_calibrate(const char* values[]) {
         WSH_SHELL_PRINT_ERR("RTC calibration failed\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    app_ui_request_save();
+    app_settings_request_save();
     return prv_print_status(true);
 }
 

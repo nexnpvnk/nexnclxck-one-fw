@@ -221,8 +221,6 @@ static struct {
     bool saving;
     bool error;
     bool quick;
-    uint16_t* options;
-    ui_alert_settings_t* alerts; /*!< Confirmed alarm and chime settings. */
 } menu;
 
 /**
@@ -441,13 +439,14 @@ static nixie_status_t prv_menu_access(bool write) {
     setting_id_t id = prv_menu_setting();
     uint16_t* value = &menu.draft[0];
     uint8_t* effect_field;
+    app_schedule_t* schedule = app_settings_schedule();
     uint16_t* option = NULL;
 
     if (prv_menu_is_calendar()) {
         return prv_menu_clock_access(write);
     }
     if (id == SETTING_CHIME || id == SETTING_ALARM_ENABLED) {
-        bool* flag = id == SETTING_CHIME ? &menu.alerts->chime : &menu.alerts->enabled;
+        bool* flag = id == SETTING_CHIME ? &schedule->alerts.chime : &schedule->alerts.enabled;
 
         if (write) {
             *flag = *value != 0U;
@@ -462,9 +461,9 @@ static nixie_status_t prv_menu_access(bool write) {
         return NIXIE_OK;
     }
     if (id == SETTING_ALARM_TIME) {
-        option = &menu.alerts->hhmm;
+        option = &schedule->alerts.hhmm;
     } else if (id >= SETTING_AUTO_TIME && id <= SETTING_NIGHT_AUTO) {
-        option = &menu.options[id - SETTING_AUTO_TIME];
+        option = &schedule->options[id - SETTING_AUTO_TIME];
     }
     if (option != NULL) {
         if (setting_ranges[id].editor == EDIT_PAIRS) {
@@ -534,7 +533,7 @@ static nixie_status_t prv_menu_access(bool write) {
         return NIXIE_OK;
     }
 
-    effects = app_ui_get_effect_settings();
+    effects = *app_settings_effects();
     effect_field = prv_effect_field(&effects);
     if (effect_field == NULL) {
         return NIXIE_INVALID_ARGUMENT;
@@ -747,7 +746,7 @@ static void prv_menu_commit(uint32_t now) {
     menu.saving = result == NIXIE_BUSY;
     if (result == NIXIE_OK) {
         if (menu.changed && !prv_menu_is_calendar() && menu.group != MENU_SERVICE) {
-            app_ui_request_save();
+            app_settings_request_save();
         }
         prv_menu_leave_editor(now, menu.changed);
     } else if (result != NIXIE_BUSY) {
@@ -821,14 +820,10 @@ static void prv_menu_back(uint32_t now) {
  * \brief           Open the group list or go directly to the brightness draft
  * \param[in]       now: Monotonic time in milliseconds
  * \param[in]       quick: Enter the brightness shortcut when true
- * \param[in,out]   options: Live auto and night options owned by the UI
- * \param[in,out]   alerts: Live alarm and chime settings
  */
-void app_ui_menu_open(uint32_t now, bool quick, uint16_t* options, ui_alert_settings_t* alerts) {
+void app_ui_menu_open(uint32_t now, bool quick) {
     app_ui_menu_reset();
     app_light_set_indicator(NULL);
-    menu.options = options;
-    menu.alerts = alerts;
     menu.level = MENU_GROUPS;
     menu.group = MENU_DISPLAY;
     menu.focus_ms = now;

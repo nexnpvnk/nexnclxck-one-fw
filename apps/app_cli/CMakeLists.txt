@@ -26,6 +26,7 @@ target_link_libraries(app_cli
     PRIVATE
         app_clock
         app_display
+        app_settings
         app_ui
         app_light
         bsp

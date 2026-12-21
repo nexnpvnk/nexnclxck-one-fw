@@ -9,35 +9,9 @@
 #include "app_display.h"
 #include "app_ui.h"
 
-typedef enum {
-    SCREEN_TIME = 0,
-    SCREEN_DATE,
-    SCREEN_TEMPERATURE,
-    SCREEN_HUMIDITY,
-    SCREEN_PRESSURE,
-    SCREEN_COUNT,
-} screen_t;
-
-/* Duration slots use screen_t indices. The order also defines the Flash layout. */
-enum {
-    UI_NIGHT_ENABLED = SCREEN_COUNT,
-    UI_NIGHT_START,
-    UI_NIGHT_END,
-    UI_NIGHT_DISPLAY,
-    UI_NIGHT_LIGHT,
-    UI_NIGHT_AUTO,
-    UI_OPTION_COUNT,
-};
-
-typedef struct {
-    uint16_t hhmm; /*!< Local alarm time in decimal HHMM. */
-    bool enabled;  /*!< Ring daily. */
-    bool chime;    /*!< Signal the top of each hour. */
-} ui_alert_settings_t;
-
 bool app_ui_menu_active(void);
 void app_ui_menu_reset(void);
-void app_ui_menu_open(uint32_t now, bool quick, uint16_t* options, ui_alert_settings_t* alerts);
+void app_ui_menu_open(uint32_t now, bool quick);
 void app_ui_menu_input(app_ui_key_t key, app_ui_event_t event, uint32_t now);
 void app_ui_menu_process(uint32_t now, bool poll, bool can_render);
 

@@ -5,90 +5,21 @@
 #include "app_clock.h"
 #include "app_config.h"
 #include "app_display.h"
-#include "app_hv.h"
 #include "app_light.h"
 #include "app_sound.h"
 #include "app_ui_effects.h"
-#include "bsp_settings.h"
 #include "bsp_time.h"
-#include "bsp_ws2812.h"
 
 #include <stddef.h>
 #include <string.h>
 
 #define APP_UI_SECONDS_PER_MINUTE 60U
 #define APP_UI_CATHODE_POLL_MS    10U
-#define UI_SAVE_RETRY_MS          1000U
 _Static_assert(
     APP_CFG_EXERCISE_STEP_MS >= APP_UI_CATHODE_POLL_MS && APP_CFG_EXERCISE_INTERVAL_MS > 0U,
     "Cathode exercise needs a positive interval and at least one poll per step"
 );
 
-/* The first five options follow screen_t. Never store temporary brightness limits or previews. */
-typedef struct {
-    uint16_t options[UI_OPTION_COUNT];
-    uint16_t brightness_pm;
-    int16_t ppm;
-    ui_alert_settings_t alerts;
-    app_ui_effect_settings_t effects;
-    app_sound_settings_t sound;
-    ledfx_rgb_t primary;
-    ledfx_rgb_t secondary;
-    uint8_t effect;
-    uint8_t speed;
-    uint8_t brightness;
-} preferences_t;
-
-_Static_assert(sizeof(preferences_t) == 46U, "Settings must have a fixed layout without padding");
-_Static_assert(
-    APP_CFG_AUTO_TIME_S <= 9999U &&
-        APP_CFG_AUTO_DATE_S <= 99U &&
-        APP_CFG_AUTO_TEMPERATURE_S <= 99U &&
-        APP_CFG_AUTO_HUMIDITY_S <= 99U &&
-        APP_CFG_AUTO_PRESSURE_S <= 99U,
-    "Factory screen durations must fit the menu fields"
-);
-_Static_assert(
-    APP_CFG_NIGHT_START_HHMM <= 2359U &&
-        APP_CFG_NIGHT_START_HHMM % 100U < 60U &&
-        APP_CFG_NIGHT_END_HHMM <= 2359U &&
-        APP_CFG_NIGHT_END_HHMM % 100U < 60U,
-    "Night boundaries must be valid decimal HHMM values"
-);
-_Static_assert(APP_CFG_NIGHT_ENABLED <= 1U && APP_CFG_NIGHT_AUTO_ENABLED <= 1U, "Night switches must be 0 or 1");
-_Static_assert(
-    APP_CFG_NIGHT_DISPLAY_PM <= NIXIE_BRIGHTNESS_MAX && APP_CFG_NIGHT_LIGHT_BRIGHTNESS <= UINT8_MAX,
-    "Night limits must fit the display and lighting scales"
-);
-_Static_assert(APP_CFG_RTC_TRIM_PPM >= -487 && APP_CFG_RTC_TRIM_PPM <= 488, "RTC trim outside the calibration range");
-
-/* Keep the last confirmed values for peripherals that are unavailable this boot. */
-static preferences_t preferences = {
-    .options =
-        {
-            [SCREEN_TIME] = APP_CFG_AUTO_TIME_S,
-            [SCREEN_DATE] = APP_CFG_AUTO_DATE_S,
-            [SCREEN_TEMPERATURE] = APP_CFG_AUTO_TEMPERATURE_S,
-            [SCREEN_HUMIDITY] = APP_CFG_AUTO_HUMIDITY_S,
-            [SCREEN_PRESSURE] = APP_CFG_AUTO_PRESSURE_S,
-            [UI_NIGHT_ENABLED] = APP_CFG_NIGHT_ENABLED,
-            [UI_NIGHT_START] = APP_CFG_NIGHT_START_HHMM,
-            [UI_NIGHT_END] = APP_CFG_NIGHT_END_HHMM,
-            [UI_NIGHT_DISPLAY] = APP_CFG_NIGHT_DISPLAY_PM,
-            [UI_NIGHT_LIGHT] = APP_CFG_NIGHT_LIGHT_BRIGHTNESS,
-            [UI_NIGHT_AUTO] = APP_CFG_NIGHT_AUTO_ENABLED,
-        },
-    .brightness_pm = APP_CFG_DISPLAY_BRIGHTNESS_PM,
-    .alerts = {.hhmm = APP_CFG_ALARM_HHMM, .enabled = APP_CFG_ALARM_ENABLED, .chime = APP_CFG_CHIME_ENABLED},
-    .sound = {.enabled = APP_CFG_SOUND_ENABLED, .volume_percent = APP_CFG_SOUND_VOLUME_PERCENT},
-    .primary = APP_CFG_LIGHT_PRIMARY,
-    .secondary = APP_CFG_LIGHT_SECONDARY,
-    .effect = APP_CFG_LIGHT_EFFECT,
-    .speed = APP_CFG_LIGHT_SPEED,
-    .brightness = APP_CFG_LIGHT_BRIGHTNESS,
-};
-
-_Static_assert(APP_CFG_ALARM_HHMM <= 2359U && APP_CFG_ALARM_HHMM % 100U < 60U, "Invalid alarm time");
 _Static_assert(APP_CFG_ALERT_DARK_PM > 0U && APP_CFG_ALERT_DARK_PM <= NIXIE_BRIGHTNESS_MAX, "Invalid alert level");
 _Static_assert(
     APP_CFG_ALERT_TONE_MS < 1000U && APP_CFG_CHIME_TONE_MS <= APP_SOUND_MAX_DURATION_MS,
@@ -109,8 +40,6 @@ static struct {
     bool active;         /*!< Suppress other UI actions until dismissal. */
 } alert;
 
-static uint32_t save_failed_ms;
-static uint8_t save_attempts;
 static bool night;
 static bool waking;
 static uint32_t wake_ms;
@@ -222,89 +151,6 @@ static nixie_status_t prv_validate_layout(
 }
 
 /**
- * \brief           Apply the saved day preferences before the first illuminated frame
- */
-static void prv_restore(void) {
-    preferences_t saved;
-    const nixie_timing_t* timing = &app_display_profile()->timing;
-    bool found = bsp_settings_read(&saved, sizeof(saved));
-
-    app_clock_restore_calibration(found ? saved.ppm : APP_CFG_RTC_TRIM_PPM);
-    if (!found) {
-        return;
-    }
-    preferences = saved;
-    (void)app_display_set_parameters(saved.brightness_pm, timing->refresh_rate_hz, timing->blanking_time_us);
-    (void)app_ui_set_effect_settings(&saved.effects);
-    (void)app_light_set_effect((ledfx_effect_t)saved.effect);
-    (void)app_light_set_colors(saved.primary, saved.secondary);
-    (void)app_light_set_speed(saved.speed);
-    (void)app_light_set_brightness(saved.brightness);
-    (void)app_sound_set_settings(&saved.sound);
-}
-
-/**
- * \brief           Queue one write after an accepted change from the UI or console
- */
-void app_ui_request_save(void) {
-    save_attempts = 2U;
-}
-
-/**
- * \brief           Merge confirmed preferences from available modules and write only changed records
- * \return          True if Flash already matches the record or the write succeeded
- */
-static bool prv_save_preferences(void) {
-    preferences_t previous;
-    app_light_status_t light;
-    app_display_status_t display;
-    app_sound_settings_t sound;
-
-    if (app_display_get_status(&display)) {
-        preferences.brightness_pm = display.brightness_pm;
-    }
-    preferences.ppm = app_clock_get_status().trim_target_ppm;
-    preferences.effects = app_ui_get_effect_settings();
-    if (app_light_get_status(&light)) {
-        preferences.effect = (uint8_t)light.effect;
-        preferences.primary = light.primary;
-        preferences.secondary = light.secondary;
-        preferences.speed = light.speed;
-        preferences.brightness = light.brightness;
-    }
-    if (app_sound_get_settings(&sound)) {
-        preferences.sound = sound;
-    }
-    if (bsp_settings_read(&previous, sizeof(previous)) && memcmp(&previous, &preferences, sizeof(preferences)) == 0) {
-        return true;
-    }
-
-    /* Single-bank Flash stalls instruction fetch, including the ADC and scan ISRs. */
-    app_hv_pause_for_flash();
-    (void)app_display_process(false);
-    return bsp_settings_write(&preferences, sizeof(preferences));
-}
-
-/**
- * \brief           Wait for lighting DMA and allow one delayed retry after a failed Flash write
- * \return          False only when both attempts have failed
- */
-bool app_ui_save_pending(void) {
-    if (save_attempts == 0U ||
-        (save_attempts == 1U && (uint32_t)(bsp_time_ms() - save_failed_ms) < UI_SAVE_RETRY_MS) ||
-        bsp_ws2812_is_busy()) {
-        return true;
-    }
-    if (prv_save_preferences()) {
-        save_attempts = 0U;
-        return true;
-    }
-    save_failed_ms = bsp_time_ms();
-    --save_attempts;
-    return save_attempts != 0U;
-}
-
-/**
  * \brief           Report the scheduled quiet interval, including temporary wake
  * \return          True when application sounds should be suppressed
  */
@@ -318,7 +164,7 @@ bool app_ui_is_night(void) {
  * \param[in]       now: Monotonic time in milliseconds
  */
 static void prv_schedule(const app_clock_datetime_t* time, uint32_t now) {
-    const uint16_t* options = preferences.options;
+    const uint16_t* options = app_settings_schedule()->options;
     uint16_t start = options[UI_NIGHT_START];
     uint16_t end = options[UI_NIGHT_END];
     uint16_t hm = time->hour * 100U + time->minute;
@@ -353,8 +199,6 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
 
     initialized = false;
     view_started = false;
-    /* The clock, light and sound can operate even if the display failed. */
-    prv_restore();
     screen_started_ms = bsp_time_ms();
     if (app_clock_get(&time)) {
         prv_schedule(&time, screen_started_ms);
@@ -518,7 +362,7 @@ static void prv_ring(uint32_t now, uint16_t value) {
     prv_defer_cathode_exercise(now);
     if (night) {
         waking = false;
-        app_light_set_limit((uint8_t)preferences.options[UI_NIGHT_LIGHT]);
+        app_light_set_limit((uint8_t)app_settings_schedule()->options[UI_NIGHT_LIGHT]);
     }
     alert.active = true;
     alert.started_ms = now;
@@ -630,7 +474,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     if (app_ui_menu_active()) {
         app_ui_menu_input(key, event, now);
     } else if (key == APP_UI_KEY_OK) {
-        app_ui_menu_open(now, event == APP_UI_EVENT_LONG_PRESS, preferences.options, &preferences.alerts);
+        app_ui_menu_open(now, event == APP_UI_EVENT_LONG_PRESS);
     } else {
         if (fn_state == FN_SYNC_ARMED) {
             fn_state = FN_IDLE;
@@ -948,7 +792,7 @@ static bool prv_run_cathode_exercise(uint32_t now) {
     nixie_status_t result;
     uint8_t step = cathode_exercise.next_step;
     uint8_t symbols = NIXIE_DIGIT_COUNT + (digit_dot_elements != 0U);
-    uint8_t mode = step != 0U ? cathode_exercise.mode : app_ui_get_effect_settings().exercise;
+    uint8_t mode = step != 0U ? cathode_exercise.mode : app_settings_effects()->exercise;
     uint8_t step_count = mode == APP_UI_EXERCISE_ALL ? symbols : symbols * layout->digit_count;
 
     if (step == 0U &&
@@ -1022,7 +866,9 @@ static void prv_minute_events(const app_clock_datetime_t* time, uint32_t now) {
     }
     date = ((uint32_t)time->year * 13U + time->month) * 32U + time->day;
     stamp = (date << 12U) | hhmm;
-    if (preferences.alerts.enabled && hhmm == preferences.alerts.hhmm && last_alarm != stamp) {
+    if (app_settings_schedule()->alerts.enabled &&
+        hhmm == app_settings_schedule()->alerts.hhmm &&
+        last_alarm != stamp) {
         last_alarm = stamp;
         prv_ring(now, hhmm);
     }
@@ -1032,7 +878,7 @@ static void prv_minute_events(const app_clock_datetime_t* time, uint32_t now) {
         (before / 100U + 1U) % 24U == time->hour &&
         last_chime != stamp) {
         last_chime = stamp;
-        if (preferences.alerts.chime && !night && !alert.active) {
+        if (app_settings_schedule()->alerts.chime && !night && !alert.active) {
             (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_CHIME_TONE_MS);
         }
     }
@@ -1048,7 +894,7 @@ static void prv_show_countdown_or_alert(uint32_t now, bool can_render) {
     app_display_status_t display;
     uint16_t seconds = (timer.remaining_ms + 999U) / 1000U;
     uint16_t value = alert.active ? alert.value : (seconds / 60U) * 100U + seconds % 60U;
-    uint16_t limit = night && !waking ? preferences.options[UI_NIGHT_DISPLAY] : NIXIE_BRIGHTNESS_MAX;
+    uint16_t limit = night && !waking ? app_settings_schedule()->options[UI_NIGHT_DISPLAY] : NIXIE_BRIGHTNESS_MAX;
 
     if (alert.active && !night && now - alert.pulse_ms >= 1000U) {
         alert.pulse_ms = now;
@@ -1085,7 +931,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
     app_bme280_readings_t readings;
     const app_bme280_readings_t* sample;
     const ledfx_rgb_t* indicator = NULL;
-    const uint16_t* options = preferences.options;
+    const uint16_t* options = app_settings_schedule()->options;
     app_display_frame_t frame = {.element_count = board->element_count};
     uint32_t duration;
     bool time_valid = false;
@@ -1195,7 +1041,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
         default:
             frame.blink_elements = prv_render_time(frame.symbols, &datetime, time_valid);
             if (time_valid) {
-                frame.dot_elements = prv_minute_progress_dots(datetime.second, app_ui_get_effect_settings().dots);
+                frame.dot_elements = prv_minute_progress_dots(datetime.second, app_settings_effects()->dots);
             }
             break;
     }

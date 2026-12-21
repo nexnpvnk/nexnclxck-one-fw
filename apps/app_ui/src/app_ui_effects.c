@@ -57,21 +57,6 @@ const char* const app_ui_points_names[APP_UI_POINTS_COUNT] = {
 
 const char* const app_ui_exercise_names[APP_UI_EXERCISE_COUNT] = {"all", "single", "time"};
 
-_Static_assert((unsigned)APP_CFG_DISPLAY_EFFECT < APP_UI_EFFECT_COUNT, "Unknown factory digit transition");
-_Static_assert((unsigned)APP_CFG_DISPLAY_POINTS < APP_UI_POINTS_COUNT, "Unknown factory separator effect");
-_Static_assert((unsigned)APP_CFG_EXERCISE_MODE < APP_UI_EXERCISE_COUNT, "Unknown factory cathode exercise");
-
-_Static_assert((unsigned)APP_CFG_SECONDS_EFFECT < APP_UI_EFFECT_COUNT, "Unknown seconds transition");
-_Static_assert((unsigned)APP_CFG_DISPLAY_DOTS < APP_UI_DOTS_COUNT, "Unknown internal dot effect");
-
-static app_ui_effect_settings_t settings = {
-    .seconds = APP_CFG_SECONDS_EFFECT,
-    .dots = APP_CFG_DISPLAY_DOTS,
-    .effect = APP_CFG_DISPLAY_EFFECT,
-    .points = APP_CFG_DISPLAY_POINTS,
-    .exercise = APP_CFG_EXERCISE_MODE,
-};
-
 static struct {
     uint8_t previous[NIXIE_MAX_ELEMENTS];
     uint8_t from[NIXIE_MAX_ELEMENTS];
@@ -86,28 +71,14 @@ static struct {
 } transition;
 
 /**
- * \brief           Read the current display effect settings
- * \return          The complete foreground settings.
- */
-app_ui_effect_settings_t app_ui_get_effect_settings(void) {
-    return settings;
-}
-
-/**
  * \brief           Validate and apply the complete effect settings
  * \param[in]       new_settings: Requested transition, separator and exercise modes.
  * \return          `true` if the settings were accepted.
  */
 bool app_ui_set_effect_settings(const app_ui_effect_settings_t* new_settings) {
-    if (new_settings == NULL ||
-        new_settings->effect >= APP_UI_EFFECT_COUNT ||
-        new_settings->points >= APP_UI_POINTS_COUNT ||
-        new_settings->exercise >= APP_UI_EXERCISE_COUNT ||
-        new_settings->seconds >= APP_UI_EFFECT_COUNT ||
-        new_settings->dots >= APP_UI_DOTS_COUNT) {
+    if (!app_settings_set_effects(new_settings)) {
         return false;
     }
-    settings = *new_settings;
     app_ui_effect_reset();
     return true;
 }
@@ -499,7 +470,7 @@ nixie_status_t app_ui_effect_present(
     const app_ui_effect_settings_t* preview,
     bool* temporary
 ) {
-    const app_ui_effect_settings_t* selected = preview != NULL ? preview : &settings;
+    const app_ui_effect_settings_t* selected = preview != NULL ? preview : app_settings_effects();
     const app_display_profile_t* profile = app_display_profile();
     const app_display_layout_t* layout = profile->layout;
     app_display_frame_t frame = *target;
