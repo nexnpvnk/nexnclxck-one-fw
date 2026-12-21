@@ -16,7 +16,7 @@ void app_ui_menu_input(app_ui_key_t key, app_ui_event_t event, uint32_t now);
 void app_ui_menu_process(uint32_t now, bool poll, bool can_render);
 
 void app_ui_resume_time(uint32_t now);
-bool app_ui_timer_open(uint32_t now, uint16_t seconds);
+void app_ui_show_timer(uint32_t now);
 nixie_status_t app_ui_publish(const app_display_frame_t* frame);
 bool app_ui_present_view(const app_display_frame_t* frame);
 void app_ui_set_point(uint8_t* symbols, uint8_t point);

@@ -28,7 +28,6 @@ bool app_ui_set_effect_settings(const app_ui_effect_settings_t* settings);
 
 /* Call after restoring application settings. A failed initialization disables rendering. */
 nixie_status_t app_ui_init(nixie_issue_t* issue);
-bool app_ui_is_night(void);
 /* Foreground-only. can_render is the illumination state from app_display_process().
  * False suppresses normal rendering and clears any interrupted exercise frame.
  * A transient RTC read failure retains ordinary accepted content. */
@@ -37,7 +36,7 @@ void app_ui_process(bool can_render);
 nixie_status_t app_ui_request_cathode_exercise(void);
 /* Foreground-only. Input reports PRESS, optionally one LONG_PRESS, then RELEASE.
  * UI chooses the action and sound. Events are handled even when rendering is
- * unavailable; invalid keys/events and calls before initialization are ignored.
+ * unavailable; an alert can still be silenced if the display failed to initialize.
  * LEFT/RIGHT browse normal views. OK opens settings. Short FN returns to time.
  * Release a long FN on the clock screen to synchronize to the nearest minute.
  * Hold OK on the clock for quick brightness, or in the group list for service.

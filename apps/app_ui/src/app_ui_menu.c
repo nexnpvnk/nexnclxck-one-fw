@@ -3,6 +3,7 @@
  * \brief           Menu navigation, drafts, previews and commit handling
  */
 
+#include "app_alarm.h"
 #include "app_clock.h"
 #include "app_config.h"
 #include "app_hv.h"
@@ -733,8 +734,8 @@ static void prv_menu_commit(uint32_t now) {
     } else if (menu.group == MENU_TIMER) {
         uint16_t seconds = menu.draft[0] * 60U + menu.draft[1];
 
-        if (seconds != 0U) {
-            (void)app_ui_timer_open(now, seconds);
+        if (app_timer_start(seconds)) {
+            app_ui_show_timer(now);
             return;
         }
         result = NIXIE_INVALID_ARGUMENT;
@@ -777,7 +778,8 @@ static void prv_menu_ok(uint32_t now) {
         }
         return;
     }
-    if (menu.group == MENU_TIMER && app_ui_timer_open(now, 0U)) {
+    if (menu.group == MENU_TIMER && app_alarm_status()->timer != APP_TIMER_IDLE) {
+        app_ui_show_timer(now);
         return;
     }
     menu.changed = false;
@@ -852,7 +854,7 @@ void app_ui_menu_input(app_ui_key_t key, app_ui_event_t event, uint32_t now) {
 
         if (event == APP_UI_EVENT_PRESS) {
             prv_menu_step(direction, now);
-            if (!app_ui_is_night()) {
+            if (!app_alarm_status()->night) {
                 if (menu.level == MENU_EDIT && prv_menu_setting() == SETTING_SOUND_VOLUME) {
                     app_sound_preview_volume(
                         (uint8_t)menu.draft[0],

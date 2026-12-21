@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "app_alarm.h"
 #include "app_bme280.h"
 #include "app_cli.h"
 #include "app_clock.h"
@@ -113,10 +114,11 @@ void app_main(void) {
 
     (void)app_display_init();
     app_settings_init();
+    app_alarm_process();
     (void)app_ui_init(NULL);
 
     (void)bsp_i2c_init();
-    if (!app_ui_is_night()) {
+    if (!app_alarm_status()->night) {
         (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, reset ? APP_CFG_SOUND_RESET_MS : APP_CFG_SOUND_STARTUP_MS);
     }
 
@@ -125,6 +127,7 @@ void app_main(void) {
         bool display_enabled = app_display_process(power_ready);
 
         app_clock_process();
+        app_alarm_process();
         app_input_process();
         app_light_process();
         app_sound_process();
