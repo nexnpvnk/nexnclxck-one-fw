@@ -24,27 +24,13 @@ _Static_assert(
     "Cathode exercise needs a positive interval and at least one poll per step"
 );
 
-/* Keep the three original effect bytes. In old records the upper bits are zero.
- * A zero seconds code inherits the stored main mode when loading a record. */
-#define UI_POINTS_BITS   4U
-#define UI_EXERCISE_BITS 2U
-_Static_assert(
-    APP_UI_POINTS_COUNT <= (1U << UI_POINTS_BITS) && APP_UI_DOTS_COUNT <= (1U << (8U - UI_POINTS_BITS)),
-    "Separator and dot codes must fit a byte"
-);
-_Static_assert(
-    APP_UI_EXERCISE_COUNT <= (1U << UI_EXERCISE_BITS) && APP_UI_EFFECT_COUNT < (1U << (8U - UI_EXERCISE_BITS)),
-    "Exercise and seconds codes must fit a byte"
-);
-
 /* The first five options follow screen_t. Never store temporary brightness limits or previews. */
 typedef struct {
     uint16_t options[UI_OPTION_COUNT];
     uint16_t brightness_pm;
     int16_t ppm;
-    uint8_t transition;
-    uint8_t points_dots;
-    uint8_t exercise_seconds;
+    ui_alert_settings_t alerts;
+    app_ui_effect_settings_t effects;
     app_sound_settings_t sound;
     ledfx_rgb_t primary;
     ledfx_rgb_t secondary;
@@ -53,7 +39,7 @@ typedef struct {
     uint8_t brightness;
 } preferences_t;
 
-_Static_assert(sizeof(preferences_t) == 40U, "Settings must have a fixed layout without padding");
+_Static_assert(sizeof(preferences_t) == 46U, "Settings must have a fixed layout without padding");
 _Static_assert(
     APP_CFG_AUTO_TIME_S <= 9999U &&
         APP_CFG_AUTO_DATE_S <= 99U &&
@@ -93,6 +79,7 @@ static preferences_t preferences = {
             [UI_NIGHT_AUTO] = APP_CFG_NIGHT_AUTO_ENABLED,
         },
     .brightness_pm = APP_CFG_DISPLAY_BRIGHTNESS_PM,
+    .alerts = {.hhmm = APP_CFG_ALARM_HHMM, .enabled = APP_CFG_ALARM_ENABLED, .chime = APP_CFG_CHIME_ENABLED},
     .sound = {.enabled = APP_CFG_SOUND_ENABLED, .volume_percent = APP_CFG_SOUND_VOLUME_PERCENT},
     .primary = APP_CFG_LIGHT_PRIMARY,
     .secondary = APP_CFG_LIGHT_SECONDARY,
@@ -101,20 +88,12 @@ static preferences_t preferences = {
     .brightness = APP_CFG_LIGHT_BRIGHTNESS,
 };
 
-/* The last options word stores night auto in bit 0, chime in bit 1,
- * alarm enable in bit 2 and decimal HHMM + 1 in bits 3..15. */
 _Static_assert(APP_CFG_ALARM_HHMM <= 2359U && APP_CFG_ALARM_HHMM % 100U < 60U, "Invalid alarm time");
 _Static_assert(APP_CFG_ALERT_DARK_PM > 0U && APP_CFG_ALERT_DARK_PM <= NIXIE_BRIGHTNESS_MAX, "Invalid alert level");
 _Static_assert(
     APP_CFG_ALERT_TONE_MS < 1000U && APP_CFG_CHIME_TONE_MS <= APP_SOUND_MAX_DURATION_MS,
     "Signals must fit the buzzer and leave a gap between pulses"
 );
-
-static ui_alert_settings_t alerts = {
-    .hhmm = APP_CFG_ALARM_HHMM,
-    .enabled = APP_CFG_ALARM_ENABLED,
-    .chime = APP_CFG_CHIME_ENABLED,
-};
 
 static struct {
     uint32_t remaining_ms; /*!< Unexpired duration at the last update, zero when idle. */
@@ -247,7 +226,6 @@ static nixie_status_t prv_validate_layout(
  */
 static void prv_restore(void) {
     preferences_t saved;
-    app_ui_effect_settings_t effects;
     const nixie_timing_t* timing = &app_display_profile()->timing;
     bool found = bsp_settings_read(&saved, sizeof(saved));
 
@@ -256,22 +234,8 @@ static void prv_restore(void) {
         return;
     }
     preferences = saved;
-    if (saved.options[UI_NIGHT_AUTO] >= 8U) {
-        uint16_t packed = saved.options[UI_NIGHT_AUTO];
-
-        alerts.chime = (packed & 2U) != 0U;
-        alerts.enabled = (packed & 4U) != 0U;
-        alerts.hhmm = (packed >> 3U) - 1U;
-    }
-    preferences.options[UI_NIGHT_AUTO] &= 1U;
     (void)app_display_set_parameters(saved.brightness_pm, timing->refresh_rate_hz, timing->blanking_time_us);
-    effects.effect = saved.transition;
-    effects.points = saved.points_dots & ((1U << UI_POINTS_BITS) - 1U);
-    effects.dots = saved.points_dots >> UI_POINTS_BITS;
-    effects.exercise = saved.exercise_seconds & ((1U << UI_EXERCISE_BITS) - 1U);
-    effects.seconds = saved.exercise_seconds >> UI_EXERCISE_BITS;
-    effects.seconds = effects.seconds == 0U ? effects.effect : effects.seconds - 1U;
-    (void)app_ui_set_effect_settings(&effects);
+    (void)app_ui_set_effect_settings(&saved.effects);
     (void)app_light_set_effect((ledfx_effect_t)saved.effect);
     (void)app_light_set_colors(saved.primary, saved.secondary);
     (void)app_light_set_speed(saved.speed);
@@ -292,22 +256,15 @@ void app_ui_request_save(void) {
  */
 static bool prv_save_preferences(void) {
     preferences_t previous;
-    preferences_t record;
     app_light_status_t light;
     app_display_status_t display;
     app_sound_settings_t sound;
-    app_ui_effect_settings_t effects = app_ui_get_effect_settings();
 
     if (app_display_get_status(&display)) {
         preferences.brightness_pm = display.brightness_pm;
     }
     preferences.ppm = app_clock_get_status().trim_target_ppm;
-    preferences.transition = effects.effect;
-    preferences.points_dots = effects.points | (effects.dots << UI_POINTS_BITS);
-    preferences.exercise_seconds = effects.exercise;
-    if (effects.seconds != effects.effect) {
-        preferences.exercise_seconds |= (uint8_t)((effects.seconds + 1U) << UI_EXERCISE_BITS);
-    }
+    preferences.effects = app_ui_get_effect_settings();
     if (app_light_get_status(&light)) {
         preferences.effect = (uint8_t)light.effect;
         preferences.primary = light.primary;
@@ -318,19 +275,14 @@ static bool prv_save_preferences(void) {
     if (app_sound_get_settings(&sound)) {
         preferences.sound = sound;
     }
-    record = preferences;
-    if (alerts.chime || alerts.enabled || alerts.hhmm != APP_CFG_ALARM_HHMM) {
-        record.options[UI_NIGHT_AUTO] |=
-            (alerts.chime ? 2U : 0U) | (alerts.enabled ? 4U : 0U) | ((alerts.hhmm + 1U) << 3U);
-    }
-    if (bsp_settings_read(&previous, sizeof(previous)) && memcmp(&previous, &record, sizeof(record)) == 0) {
+    if (bsp_settings_read(&previous, sizeof(previous)) && memcmp(&previous, &preferences, sizeof(preferences)) == 0) {
         return true;
     }
 
     /* Single-bank Flash stalls instruction fetch, including the ADC and scan ISRs. */
     app_hv_pause_for_flash();
     (void)app_display_process(false);
-    return bsp_settings_write(&record, sizeof(record));
+    return bsp_settings_write(&preferences, sizeof(preferences));
 }
 
 /**
@@ -678,7 +630,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     if (app_ui_menu_active()) {
         app_ui_menu_input(key, event, now);
     } else if (key == APP_UI_KEY_OK) {
-        app_ui_menu_open(now, event == APP_UI_EVENT_LONG_PRESS, preferences.options, &alerts);
+        app_ui_menu_open(now, event == APP_UI_EVENT_LONG_PRESS, preferences.options, &preferences.alerts);
     } else {
         if (fn_state == FN_SYNC_ARMED) {
             fn_state = FN_IDLE;
@@ -1070,7 +1022,7 @@ static void prv_minute_events(const app_clock_datetime_t* time, uint32_t now) {
     }
     date = ((uint32_t)time->year * 13U + time->month) * 32U + time->day;
     stamp = (date << 12U) | hhmm;
-    if (alerts.enabled && hhmm == alerts.hhmm && last_alarm != stamp) {
+    if (preferences.alerts.enabled && hhmm == preferences.alerts.hhmm && last_alarm != stamp) {
         last_alarm = stamp;
         prv_ring(now, hhmm);
     }
@@ -1080,7 +1032,7 @@ static void prv_minute_events(const app_clock_datetime_t* time, uint32_t now) {
         (before / 100U + 1U) % 24U == time->hour &&
         last_chime != stamp) {
         last_chime = stamp;
-        if (alerts.chime && !night && !alert.active) {
+        if (preferences.alerts.chime && !night && !alert.active) {
             (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_CHIME_TONE_MS);
         }
     }
