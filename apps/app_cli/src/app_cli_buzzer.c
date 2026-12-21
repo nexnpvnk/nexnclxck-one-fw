@@ -85,11 +85,18 @@ static WSH_SHELL_RET_STATE_t prv_handler(
         WSH_SHELL_PRINT_ERR("Failed to set buzzer frequency\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    if (has_volume && !bsp_buzzer_set_volume((uint8_t)volume)) {
-        WSH_SHELL_PRINT_ERR("Failed to set buzzer volume\n");
-        return WSH_SHELL_RET_STATE_ERROR;
-    }
     if (has_volume) {
+        app_sound_settings_t settings;
+
+        if (!app_sound_get_settings(&settings)) {
+            WSH_SHELL_PRINT_ERR("Buzzer unavailable\n");
+            return WSH_SHELL_RET_STATE_ERROR;
+        }
+        settings.volume_percent = (uint8_t)volume;
+        if (!app_sound_set_settings(&settings)) {
+            WSH_SHELL_PRINT_ERR("Failed to set buzzer volume\n");
+            return WSH_SHELL_RET_STATE_ERROR;
+        }
         app_settings_request_save();
     }
     return prv_print_status();

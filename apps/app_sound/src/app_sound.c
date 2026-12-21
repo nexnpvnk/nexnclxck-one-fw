@@ -7,27 +7,24 @@
 
 static struct {
     bool active;
-    bool muted;
-    bool preview;            /*!< Restore the committed volume after a sample tone. */
-    uint8_t previous_volume; /*!< Shared volume before the temporary override. */
+    bool configured;                /*!< The driver accepted an initial volume. */
+    app_sound_settings_t committed; /*!< Only confirmed values are saved. */
+    bool preview;                   /*!< Restore the committed volume after a sample tone. */
     uint32_t started_ms;
     uint32_t duration_ms;
     uint32_t previous_frequency_hz;
 } sound;
 
 /**
- * \brief           Read the application mute preference and the shared buzzer volume
+ * \brief           Read committed settings independently of any active preview
  * \param[out]      settings: Current settings on success
  * \return          Whether the settings could be read
  */
 bool app_sound_get_settings(app_sound_settings_t* settings) {
-    bsp_buzzer_status_t status;
-
-    if (settings == NULL || !bsp_buzzer_get_status(&status)) {
+    if (settings == NULL || !sound.configured) {
         return false;
     }
-    *settings = (app_sound_settings_t){.enabled = !sound.muted,
-                                       .volume_percent = sound.preview ? sound.previous_volume : status.volume_percent};
+    *settings = sound.committed;
     return true;
 }
 
@@ -41,8 +38,9 @@ bool app_sound_set_settings(const app_sound_settings_t* settings) {
         return false;
     }
     sound.preview = false;
-    sound.muted = !settings->enabled;
-    if (sound.muted || settings->volume_percent == 0U) {
+    sound.committed = *settings;
+    sound.configured = true;
+    if (!sound.committed.enabled || settings->volume_percent == 0U) {
         app_sound_cancel();
     }
     return true;
@@ -60,7 +58,7 @@ bool app_sound_beep(uint32_t frequency_hz, uint32_t duration_ms) {
     if (sound.preview) {
         app_sound_cancel();
     }
-    if (sound.muted ||
+    if (!sound.committed.enabled ||
         duration_ms == 0U ||
         duration_ms > APP_SOUND_MAX_DURATION_MS ||
         !bsp_buzzer_get_status(&status) ||
@@ -105,7 +103,7 @@ void app_sound_preview_volume(uint8_t volume, uint32_t frequency_hz, uint32_t du
     bsp_buzzer_status_t status;
 
     app_sound_cancel();
-    if (sound.muted ||
+    if (!sound.committed.enabled ||
         volume == 0U ||
         !bsp_buzzer_get_status(&status) ||
         status.enabled ||
@@ -113,10 +111,9 @@ void app_sound_preview_volume(uint8_t volume, uint32_t frequency_hz, uint32_t du
         return;
     }
     if (app_sound_beep(frequency_hz, duration_ms)) {
-        sound.previous_volume = status.volume_percent;
         sound.preview = true;
     } else {
-        (void)bsp_buzzer_set_volume(status.volume_percent);
+        (void)bsp_buzzer_set_volume(sound.committed.volume_percent);
     }
 }
 
@@ -132,7 +129,7 @@ void app_sound_cancel(void) {
 
     sound.active = false;
     if (sound.preview) {
-        (void)bsp_buzzer_set_volume(sound.previous_volume);
+        (void)bsp_buzzer_set_volume(sound.committed.volume_percent);
         sound.preview = false;
     }
 
