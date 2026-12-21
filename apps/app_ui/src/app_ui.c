@@ -460,7 +460,7 @@ static bool prv_read_clock(app_clock_datetime_t* datetime, bool* time_valid) {
  * \brief           Locate the upper point of the last separator
  * \return          Logical position for the active display width
  */
-uint8_t app_ui_numeric_top_point(void) {
+static uint8_t prv_numeric_top_point(void) {
     return layout->digit_count == APP_UI_TIME_HMS_DIGITS ? APP_DISPLAY_POINT_RIGHT_TOP : APP_DISPLAY_POINT_LEFT_TOP;
 }
 
@@ -476,7 +476,7 @@ static bool prv_screen_available(screen_t candidate, bool date_valid, const app_
     }
     return candidate != SCREEN_TEMPERATURE ||
            readings->temperature_centi_c >= 0 ||
-           layout->points[app_ui_numeric_top_point()] != NIXIE_CHANNEL_UNASSIGNED;
+           layout->points[prv_numeric_top_point()] != NIXIE_CHANNEL_UNASSIGNED;
 }
 
 static void prv_step_screen(int8_t direction) {
@@ -774,7 +774,7 @@ static uint16_t prv_minute_progress_dots(uint8_t second, uint8_t mode) {
  * \param[in]       end: Exclusive end position
  * \return          True if the complete value fits
  */
-bool app_ui_put_unsigned(uint8_t* symbols, uint32_t value, uint8_t end) {
+static bool prv_put_unsigned(uint8_t* symbols, uint32_t value, uint8_t end) {
     do {
         if (end == 0U) {
             return false;
@@ -795,7 +795,7 @@ static bool prv_render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, 
         uint8_t integer_end = end - 1U;
         uint8_t fraction_element = layout->digits[integer_end];
         uint8_t dot_element = fraction_element;
-        uint8_t bottom = app_ui_numeric_top_point() + 1U;
+        uint8_t bottom = prv_numeric_top_point() + 1U;
         bool internal;
 
         tube = board->elements[dot_element].tube;
@@ -806,7 +806,7 @@ static bool prv_render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, 
             internal = !tube->dot_before_digit && (digit_dot_elements & (1U << dot_element)) != 0U;
         }
         if ((internal || layout->points[bottom] != NIXIE_CHANNEL_UNASSIGNED) &&
-            app_ui_put_unsigned(symbols, value / 10U, integer_end)) {
+            prv_put_unsigned(symbols, value / 10U, integer_end)) {
             symbols[fraction_element] = (uint8_t)(value % 10U);
             if (internal) {
                 *dots |= (uint16_t)(1U << dot_element);
@@ -819,11 +819,11 @@ static bool prv_render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, 
             fractional = false;
         }
     }
-    if (!fractional && !app_ui_put_unsigned(symbols, value, end)) {
+    if (!fractional && !prv_put_unsigned(symbols, value, end)) {
         return false;
     }
     if (negative && value != 0U) {
-        app_ui_set_point(symbols, app_ui_numeric_top_point());
+        app_ui_set_point(symbols, prv_numeric_top_point());
     }
     return true;
 }

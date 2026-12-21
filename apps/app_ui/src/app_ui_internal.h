@@ -47,8 +47,6 @@ nixie_status_t app_ui_publish(const app_display_frame_t* frame);
 bool app_ui_present_view(const app_display_frame_t* frame);
 void app_ui_set_point(uint8_t* symbols, uint8_t point);
 void app_ui_put_pair(uint8_t* symbols, uint8_t position, uint8_t value);
-bool app_ui_put_unsigned(uint8_t* symbols, uint32_t value, uint8_t end);
-uint8_t app_ui_numeric_top_point(void);
 bool app_ui_has_dots(void);
 void app_ui_preview_effect(const app_ui_effect_settings_t* draft, uint32_t elapsed, bool seconds_only, bool exercise);
 

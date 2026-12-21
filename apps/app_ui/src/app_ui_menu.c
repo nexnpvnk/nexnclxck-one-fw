@@ -110,7 +110,8 @@ typedef enum {
     EDIT_SWITCH, /*!< Boolean flag. */
     EDIT_CHOICE, /*!< Cyclic list of codes. */
     EDIT_LEVEL,  /*!< Percentage of a native maximum. */
-    EDIT_NUMBER, /*!< Bounded value with optional decimal cursor. */
+    EDIT_NUMBER, /*!< Bounded scalar value. */
+    EDIT_DIGITS, /*!< Select individual decimal places. */
     EDIT_PAIRS,  /*!< Calendar or clock fields. */
 } editor_t;
 
@@ -166,8 +167,8 @@ static const setting_range_t setting_ranges[SETTING_COUNT] = {
     [SETTING_DISPLAY_EXERCISE] = {0U, APP_UI_EXERCISE_COUNT - 1U, 0U, EDIT_CHOICE},
     [SETTING_DISPLAY_DOTS] = {0U, APP_UI_DOTS_COUNT - 1U, 0U, EDIT_CHOICE},
     [SETTING_DISPLAY_SECONDS] = {0U, APP_UI_EFFECT_COUNT - 1U, 0U, EDIT_CHOICE},
-    [SETTING_DISPLAY_REFRESH] = {APP_DISPLAY_REFRESH_RATE_MIN_HZ, APP_DISPLAY_REFRESH_RATE_MAX_HZ, 3U, EDIT_NUMBER},
-    [SETTING_DISPLAY_BLANKING] = {0U, UINT16_MAX, 5U, EDIT_NUMBER},
+    [SETTING_DISPLAY_REFRESH] = {APP_DISPLAY_REFRESH_RATE_MIN_HZ, APP_DISPLAY_REFRESH_RATE_MAX_HZ, 3U, EDIT_DIGITS},
+    [SETTING_DISPLAY_BLANKING] = {0U, UINT16_MAX, 5U, EDIT_DIGITS},
     [SETTING_LIGHT_BRIGHTNESS] = {0U, UINT8_MAX, 3U, EDIT_LEVEL},
     [SETTING_LIGHT_EFFECT] = {0U, LEDFX_EFFECT_COUNT - 1U, 0U, EDIT_CHOICE},
     [SETTING_LIGHT_PRIMARY] = {1U, APP_UI_LIGHT_COLOR_COUNT, 0U, EDIT_CHOICE},
@@ -179,24 +180,24 @@ static const setting_range_t setting_ranges[SETTING_COUNT] = {
     [SETTING_LIGHT_SECONDARY_RED] = {0U, UINT8_MAX, 3U, EDIT_NUMBER},
     [SETTING_LIGHT_SECONDARY_GREEN] = {0U, UINT8_MAX, 3U, EDIT_NUMBER},
     [SETTING_LIGHT_SECONDARY_BLUE] = {0U, UINT8_MAX, 3U, EDIT_NUMBER},
-    [SETTING_VOLTAGE] = {APP_HV_MIN_VOLTAGE_V, APP_HV_MAX_VOLTAGE_V, 3U, EDIT_NUMBER},
+    [SETTING_VOLTAGE] = {APP_HV_MIN_VOLTAGE_V, APP_HV_MAX_VOLTAGE_V, 3U, EDIT_DIGITS},
     [SETTING_SOUND_ENABLED] = {0U, 1U, 0U, EDIT_SWITCH},
     [SETTING_SOUND_VOLUME] = {0U, 100U, 3U, EDIT_LEVEL},
-    [SETTING_AUTO_TIME] = {0U, 9999U, 4U, EDIT_NUMBER},
+    [SETTING_AUTO_TIME] = {0U, 9999U, 4U, EDIT_DIGITS},
     [SETTING_AUTO_DATE] = {0U, 99U, 2U, EDIT_NUMBER},
     [SETTING_AUTO_TEMPERATURE] = {0U, 99U, 2U, EDIT_NUMBER},
     [SETTING_AUTO_HUMIDITY] = {0U, 99U, 2U, EDIT_NUMBER},
     [SETTING_AUTO_PRESSURE] = {0U, 99U, 2U, EDIT_NUMBER},
     [SETTING_NIGHT_ENABLED] = {0U, 1U, 0U, EDIT_SWITCH},
-    [SETTING_NIGHT_START] = {0U, 2359U, 2U, EDIT_PAIRS},
-    [SETTING_NIGHT_END] = {0U, 2359U, 2U, EDIT_PAIRS},
+    [SETTING_NIGHT_START] = {0U, 23U, 2U, EDIT_PAIRS},
+    [SETTING_NIGHT_END] = {0U, 23U, 2U, EDIT_PAIRS},
     [SETTING_NIGHT_DISPLAY] = {0U, NIXIE_BRIGHTNESS_MAX, 3U, EDIT_LEVEL},
     [SETTING_NIGHT_LIGHT] = {0U, UINT8_MAX, 3U, EDIT_LEVEL},
     [SETTING_NIGHT_AUTO] = {0U, 1U, 0U, EDIT_SWITCH},
     [SETTING_CHIME] = {0U, 1U, 0U, EDIT_SWITCH},
-    [SETTING_TIMER] = {0U, 9959U, 2U, EDIT_PAIRS},
+    [SETTING_TIMER] = {0U, 99U, 2U, EDIT_PAIRS},
     [SETTING_ALARM_ENABLED] = {0U, 1U, 0U, EDIT_SWITCH},
-    [SETTING_ALARM_TIME] = {0U, 2359U, 2U, EDIT_PAIRS},
+    [SETTING_ALARM_TIME] = {0U, 23U, 2U, EDIT_PAIRS},
 };
 
 static const uint16_t decimal_places[] = {1U, 10U, 100U, 1000U, 10000U};
@@ -411,7 +412,7 @@ static nixie_status_t prv_menu_clock_access(bool write) {
 /**
  * \brief           Select a field in a local effects snapshot for editing or preview
  * \param[in,out]   effects: Copy of the committed effects
- * \return          Address of the active display choice
+ * \return          Address of the active display choice, or NULL for other settings
  */
 static uint8_t* prv_effect_field(app_ui_effect_settings_t* effects) {
     switch (prv_menu_setting()) {
@@ -423,8 +424,10 @@ static uint8_t* prv_effect_field(app_ui_effect_settings_t* effects) {
             return &effects->dots;
         case SETTING_DISPLAY_SECONDS:
             return &effects->seconds;
-        default:
+        case SETTING_DISPLAY_EFFECT:
             return &effects->effect;
+        default:
+            return NULL;
     }
 }
 
@@ -438,6 +441,7 @@ static nixie_status_t prv_menu_access(bool write) {
     setting_id_t id = prv_menu_setting();
     uint16_t* value = &menu.draft[0];
     uint8_t* effect_field;
+    uint16_t* option = NULL;
 
     if (prv_menu_is_calendar()) {
         return prv_menu_clock_access(write);
@@ -457,9 +461,12 @@ static nixie_status_t prv_menu_access(bool write) {
         menu.draft[1] = 0U;
         return NIXIE_OK;
     }
-    if (id >= SETTING_AUTO_TIME) {
-        uint16_t* option = id == SETTING_ALARM_TIME ? &menu.alerts->hhmm : &menu.options[id - SETTING_AUTO_TIME];
-
+    if (id == SETTING_ALARM_TIME) {
+        option = &menu.alerts->hhmm;
+    } else if (id >= SETTING_AUTO_TIME && id <= SETTING_NIGHT_AUTO) {
+        option = &menu.options[id - SETTING_AUTO_TIME];
+    }
+    if (option != NULL) {
         if (setting_ranges[id].editor == EDIT_PAIRS) {
             if (write) {
                 *option = menu.draft[0] * 100U + menu.draft[1];
@@ -529,6 +536,9 @@ static nixie_status_t prv_menu_access(bool write) {
 
     effects = app_ui_get_effect_settings();
     effect_field = prv_effect_field(&effects);
+    if (effect_field == NULL) {
+        return NIXIE_INVALID_ARGUMENT;
+    }
 
     if (write) {
         *effect_field = (uint8_t)*value;
@@ -543,7 +553,7 @@ static nixie_status_t prv_menu_access(bool write) {
  * \return          Current editor descriptor
  */
 static const setting_range_t* prv_editor(void) {
-    static const setting_range_t calendar = {0U, 0U, 3U, EDIT_PAIRS};
+    static const setting_range_t calendar = {0U, 23U, 3U, EDIT_PAIRS};
 
     return prv_menu_is_calendar() ? &calendar : &setting_ranges[prv_menu_setting()];
 }
@@ -555,11 +565,7 @@ static const setting_range_t* prv_editor(void) {
 static uint8_t prv_menu_cursor_count(void) {
     const setting_range_t* range = prv_editor();
 
-    if (range->editor == EDIT_PAIRS ||
-        (range->editor == EDIT_NUMBER && (menu.group == MENU_SERVICE || range->digits > 3U))) {
-        return range->digits;
-    }
-    return 1U;
+    return range->editor == EDIT_PAIRS || range->editor == EDIT_DIGITS ? range->digits : 1U;
 }
 
 /**
@@ -639,8 +645,9 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
     range = *prv_editor();
     if (range.editor == EDIT_PAIRS) {
         value = &menu.draft[field];
-        range.minimum = 0U;
-        range.maximum = field == 0U ? (menu.group == MENU_TIMER ? 99U : 23U) : 59U;
+        if (field != 0U) {
+            range.maximum = 59U;
+        }
         if (menu.group == MENU_DATE) {
             range.minimum = field == 2U ? 0U : 1U;
             range.maximum = APP_CLOCK_YEAR_MAX - APP_CLOCK_YEAR_MIN;
@@ -653,7 +660,7 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
         }
     }
 
-    if (range.editor == EDIT_LEVEL || range.editor == EDIT_NUMBER) {
+    if (range.editor == EDIT_LEVEL || range.editor == EDIT_NUMBER || range.editor == EDIT_DIGITS) {
         bool level = range.editor == EDIT_LEVEL;
         int32_t maximum = level ? 100 : range.maximum;
         int32_t step = menu.quick ? APP_CFG_QUICK_STEP_PERCENT : decimal_places[field];
@@ -970,7 +977,12 @@ static void prv_show_menu(uint32_t now) {
                 .dots = APP_UI_DOTS_OFF,
             };
 
-            *prv_effect_field(&draft) = (uint8_t)menu.draft[0];
+            uint8_t* field = prv_effect_field(&draft);
+
+            if (field == NULL) {
+                return;
+            }
+            *field = (uint8_t)menu.draft[0];
             app_light_set_preview(NULL, 0U);
             app_ui_preview_effect(
                 &draft,
