@@ -918,7 +918,7 @@ static void prv_show_menu(uint32_t now) {
         if (menu.group != MENU_LIGHT) {
             app_light_set_preview(NULL, 0U);
         }
-        (void)app_ui_present_view(&frame);
+        (void)app_ui_present_view(&frame, true);
         return;
     }
     if (menu.level == MENU_GROUPS) {
@@ -1015,7 +1015,7 @@ static void prv_show_menu(uint32_t now) {
             app_light_set_preview(NULL, focus_leds);
         }
     }
-    (void)app_ui_present_view(&frame);
+    (void)app_ui_present_view(&frame, true);
 }
 
 /**

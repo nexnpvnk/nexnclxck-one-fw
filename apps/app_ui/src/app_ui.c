@@ -47,7 +47,7 @@ static bool view_started;
 static bool manual;
 static uint8_t pending_menu_keys;
 static bool transition_frame_present;
-static bool menu_frame_present;
+static bool temporary_frame_present;
 
 static const ledfx_rgb_t sensor_colors[] = {
     [0] = APP_CFG_TEMPERATURE_RGB,
@@ -181,7 +181,7 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
     screen = SCREEN_TIME;
     manual = false;
     app_ui_menu_reset();
-    menu_frame_present = false;
+    temporary_frame_present = false;
     pending_menu_keys = 0U;
     fn_state = FN_IDLE;
     app_light_set_indicator(NULL);
@@ -576,15 +576,16 @@ nixie_status_t app_ui_publish(const app_display_frame_t* frame) {
 /**
  * \brief           Present a non-animated frame and track temporary display content
  * \param[in]       frame: Logical display content.
+ * \param[in]       temporary: Clear this view if the normal clock frame cannot replace it
  * \return          True when the display accepted the frame
  */
-bool app_ui_present_view(const app_display_frame_t* frame) {
+bool app_ui_present_view(const app_display_frame_t* frame, bool temporary) {
     nixie_status_t result = app_ui_publish(frame);
 
     if (result == NIXIE_OK || result == NIXIE_NOT_READY) {
         cathode_exercise.frame_present = false;
         transition_frame_present = false;
-        menu_frame_present = result == NIXIE_OK && frame->use_profile_output;
+        temporary_frame_present = result == NIXIE_OK && temporary;
     }
     return result == NIXIE_OK;
 }
@@ -593,11 +594,11 @@ bool app_ui_present_view(const app_display_frame_t* frame) {
  * \brief           Erase temporary content when the regular view is unavailable
  */
 static void prv_clear_temporary_frame(void) {
-    if (cathode_exercise.frame_present || transition_frame_present || menu_frame_present) {
+    if (cathode_exercise.frame_present || transition_frame_present || temporary_frame_present) {
         app_display_frame_t frame = {.element_count = board->element_count};
 
         memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
-        if (app_ui_present_view(&frame)) {
+        if (app_ui_present_view(&frame, false)) {
             app_light_set_indicator(NULL);
         }
     }
@@ -697,13 +698,13 @@ void app_ui_preview_effect(const app_ui_effect_settings_t* draft, uint32_t elaps
         uint8_t count = draft->exercise == APP_UI_EXERCISE_ALL ? symbols : symbols * layout->digit_count;
 
         prv_exercise_frame(&frame, draft->exercise, (elapsed / APP_CFG_EXERCISE_STEP_MS) % count, symbols);
-        (void)app_ui_present_view(&frame);
+        (void)app_ui_present_view(&frame, true);
         return;
     }
     frame.blink_elements = prv_render_time(frame.symbols, &sample, true);
     frame.dot_elements = prv_minute_progress_dots((elapsed / 50U) % APP_UI_SECONDS_PER_MINUTE, draft->dots);
     if (app_ui_effect_present(&frame, SCREEN_TIME, elapsed, draft, &transition_frame_present) == NIXIE_OK) {
-        menu_frame_present = true;
+        temporary_frame_present = true;
         cathode_exercise.frame_present = false;
     }
 }
@@ -765,7 +766,7 @@ static bool prv_run_cathode_exercise(uint32_t now) {
     cathode_exercise.next_step = step + 1U;
     cathode_exercise.frame_present = true;
     transition_frame_present = false;
-    menu_frame_present = false;
+    temporary_frame_present = false;
     return true;
 }
 
@@ -794,13 +795,15 @@ static void prv_show_countdown_or_alert(uint32_t now, bool can_render) {
             app_ui_set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_TOP);
         }
     }
-    /* Respect the working brightness except when an alert would be invisible. */
-    if (alarm->ringing && (limit == 0U || (app_display_get_status(&display) && display.brightness_pm == 0U))) {
+    /* A timer may override zero day brightness only while awake.
+     * Only a ringing alert may override the scheduled blackout. */
+    if ((alarm->ringing && limit == 0U) ||
+        ((alarm->ringing || !night || waking) && app_display_get_status(&display) && display.brightness_pm == 0U)) {
         frame.use_profile_output = true;
         limit = APP_CFG_ALERT_DARK_PM;
     }
     frame.dimming_pm = NIXIE_BRIGHTNESS_MAX - limit;
-    (void)app_ui_present_view(&frame);
+    (void)app_ui_present_view(&frame, true);
 }
 
 /**
@@ -817,8 +820,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
     app_display_frame_t frame = {.element_count = board->element_count};
     uint32_t duration;
     bool time_valid = false;
-    bool snapshot = prv_read_clock(&datetime, &time_valid);
-    bool date_valid = snapshot && time_valid && app_clock_datetime_is_valid(&datetime);
+    bool date_valid;
     bool automatic;
     bool formatted = true;
 
@@ -829,7 +831,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
     if (app_ui_menu_active() || !view_started) {
         return;
     }
-    if (!snapshot) {
+    if (!prv_read_clock(&datetime, &time_valid)) {
         if (can_render) {
             if (transition_frame_present) {
                 app_ui_effect_reset();
@@ -841,6 +843,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
     if (can_render && !night && prv_run_cathode_exercise(now)) {
         return;
     }
+    date_valid = time_valid && app_clock_datetime_is_valid(&datetime);
     sample = app_bme280_get(&readings) ? &readings : NULL;
     automatic = options[SCREEN_TIME] != 0U && (!night || (!waking && options[UI_NIGHT_AUTO] != 0U));
     duration = manual ? APP_CFG_MANUAL_SCREEN_MS : (uint32_t)options[screen] * 1000U;
@@ -927,14 +930,14 @@ static void prv_update_view(uint32_t now, bool can_render) {
         if (screen == SCREEN_TIME) {
             frame.dot_elements = 0U;
         }
-        if (app_ui_present_view(&frame)) {
+        if (app_ui_present_view(&frame, false)) {
             app_light_set_indicator(indicator);
         }
     } else if (app_ui_effect_present(&frame, formatted ? screen : SCREEN_TIME, now, NULL, &transition_frame_present) ==
                NIXIE_OK) {
         app_light_set_indicator(indicator);
         cathode_exercise.frame_present = false;
-        menu_frame_present = false;
+        temporary_frame_present = false;
     }
 }
 

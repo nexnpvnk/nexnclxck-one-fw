@@ -18,7 +18,7 @@ void app_ui_menu_process(uint32_t now, bool poll, bool can_render);
 void app_ui_resume_time(uint32_t now);
 void app_ui_show_timer(uint32_t now);
 nixie_status_t app_ui_publish(const app_display_frame_t* frame);
-bool app_ui_present_view(const app_display_frame_t* frame);
+bool app_ui_present_view(const app_display_frame_t* frame, bool temporary);
 void app_ui_set_point(uint8_t* symbols, uint8_t point);
 void app_ui_put_pair(uint8_t* symbols, uint8_t position, uint8_t value);
 bool app_ui_has_dots(void);

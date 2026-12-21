@@ -82,6 +82,24 @@ static bool prv_logger_init(void) {
 }
 
 /**
+ * \brief           Enable lighting only when all digit masks fit the installed LED chain
+ */
+static void prv_init_light(void) {
+    const app_display_profile_t* profile = app_display_profile();
+    const app_display_layout_t* layout = profile->layout;
+
+    if (layout == NULL || layout->digit_count > APP_DISPLAY_MAX_DIGITS || profile->led_count > 16U) {
+        return;
+    }
+    for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
+        if ((layout->digit_led_masks[idx] >> profile->led_count) != 0U) {
+            return;
+        }
+    }
+    (void)app_light_init(profile->led_count);
+}
+
+/**
  * \brief           Start the clock and service available applications in the foreground
  */
 void app_main(void) {
@@ -109,7 +127,7 @@ void app_main(void) {
 
         (void)app_sound_set_settings(&defaults);
     }
-    (void)app_light_init(app_display_profile()->led_count);
+    prv_init_light();
     (void)app_hv_init();
 
     (void)app_display_init();
