@@ -908,6 +908,7 @@ static void prv_show_menu(uint32_t now) {
     app_display_frame_t frame = {.element_count = board->element_count, .use_profile_output = true};
     const setting_range_t* range = menu.level == MENU_EDIT ? prv_editor() : NULL;
     uint16_t focus_leds = 0U;
+    uint8_t group_code = menu.group == MENU_SERVICE ? 99U : (uint8_t)(menu.group + 1U);
     uint8_t focus = 0U;
     uint8_t width = 0U;
 
@@ -923,9 +924,9 @@ static void prv_show_menu(uint32_t now) {
         return;
     }
     if (menu.level == MENU_GROUPS) {
-        app_ui_put_pair(frame.symbols, layout->digit_count - APP_UI_DIGITS_PER_PAIR, (uint8_t)(menu.group + 1U));
+        app_ui_put_pair(frame.symbols, layout->digit_count - APP_UI_DIGITS_PER_PAIR, group_code);
     } else if (menu.level == MENU_ITEMS) {
-        app_ui_put_pair(frame.symbols, 0U, (uint8_t)(menu.group + 1U));
+        app_ui_put_pair(frame.symbols, 0U, group_code);
         app_ui_put_pair(frame.symbols, layout->digit_count - APP_UI_DIGITS_PER_PAIR, menu.item + 1U);
         app_ui_set_point(frame.symbols, APP_DISPLAY_POINT_LEFT_BOTTOM);
         if (menu.group == MENU_SERVICE) {
