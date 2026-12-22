@@ -1,0 +1,174 @@
+
+name: Firmware
+
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TOOLCHAIN_VERSION: '15.3.rel1'
+  FIRMWARE_NAME: nexnclxck-one-fw
+  BUILD_DIR: build/Release
+  ARTIFACT_DIR: build/artifacts
+
+jobs:
+  build:
+    name: Build firmware
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+
+      - name: Install ARM GNU Toolchain
+        run: |
+          ARCHIVE="arm-gnu-toolchain-${TOOLCHAIN_VERSION}-x86_64-arm-none-eabi"
+
+          URL="https://gitlab.arm.com/api/v4/projects/tooling%2Fgnu-toolchains-for-arm/packages/generic/gnu-toolchain/${TOOLCHAIN_VERSION}/${ARCHIVE}.tar.xz"
+
+          curl --fail --location --retry 3 \
+            "$URL" -o "$RUNNER_TEMP/toolchain.tar.xz"
+
+          tar -xf "$RUNNER_TEMP/toolchain.tar.xz" \
+            -C "$RUNNER_TEMP"
+
+          echo "$RUNNER_TEMP/$ARCHIVE/bin" >> "$GITHUB_PATH"
+
+      - name: Show build environment
+        run: |
+          arm-none-eabi-gcc --version
+          cmake --version
+          ninja --version
+
+      - name: Validate release version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          VERSION=$(tr -d '\r\n' < VERSION)
+
+          if [[ "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "::error::Git tag does not match VERSION"
+            exit 1
+          fi
+
+          if [[ "$VERSION" == *-dev ]]; then
+            echo "::error::Development version cannot be released"
+            exit 1
+          fi
+
+      - name: Configure
+        run: cmake --preset Release
+
+      - name: Build
+        run: cmake --build --preset Release --parallel
+
+      - name: Show firmware size
+        run: |
+          arm-none-eabi-size "$BUILD_DIR/$FIRMWARE_NAME.elf"
+
+      - name: Package firmware
+        run: |
+          VERSION=$(tr -d '\r\n' < VERSION)
+          REVISION=$(git rev-parse --short=7 HEAD)
+          NAME="${FIRMWARE_NAME}-${VERSION}"
+
+          mkdir -p "$ARTIFACT_DIR"
+
+          grep -Fx '#define FW_GIT_DIRTY (0)' \
+            "$BUILD_DIR/generated/firmware_version.h"
+
+          arm-none-eabi-objcopy -O binary \
+            "$BUILD_DIR/$FIRMWARE_NAME.elf" \
+            "$ARTIFACT_DIR/$NAME.bin"
+
+          arm-none-eabi-objcopy -O ihex \
+            "$BUILD_DIR/$FIRMWARE_NAME.elf" \
+            "$ARTIFACT_DIR/$NAME.hex"
+
+          cp "$BUILD_DIR/$FIRMWARE_NAME.elf" \
+            "$ARTIFACT_DIR/$NAME.elf"
+
+          cp "$BUILD_DIR/$FIRMWARE_NAME.map" \
+            "$ARTIFACT_DIR/$NAME.map"
+
+          {
+            echo "Firmware: $FIRMWARE_NAME"
+            echo "Version: $VERSION"
+            echo "Revision: $REVISION"
+            echo "Commit: $(git rev-parse HEAD)"
+            echo "Build preset: Release"
+            echo "MCU: STM32F051R8"
+            echo "Profile: 6 x IN-12B + 4 x INS-1"
+            echo
+            arm-none-eabi-gcc --version
+            cmake --version
+            ninja --version
+            echo
+            git submodule status --recursive
+            echo
+            arm-none-eabi-size "$BUILD_DIR/$FIRMWARE_NAME.elf"
+          } > "$ARTIFACT_DIR/build-info.txt"
+
+          cd "$ARTIFACT_DIR"
+          sha256sum ./*.bin ./*.hex ./*.elf ./*.map \
+            build-info.txt > SHA256SUMS.txt
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: firmware
+          path: ${{ env.ARTIFACT_DIR }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download firmware
+        uses: actions/download-artifact@v7
+        with:
+          name: firmware
+          path: release
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          ARGS=()
+
+          if [[ "$TAG" == *-* ]]; then
+            ARGS+=(--prerelease)
+          fi
+
+          gh release create "$TAG" release/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$TAG" \
+            --generate-notes \
+            "${ARGS[@]}"
