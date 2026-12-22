@@ -14,14 +14,14 @@ typedef struct {
     uint32_t humidity_centi_percent;
 } app_bme280_readings_t;
 
-/* Foreground only. First call starts acquisition. Conversion spans foreground
- * passes. Bus transfers remain synchronous. Normal start interval is 250 ms. */
+/* Foreground only. Request a sample without I/O. True while acquisition is
+ * pending. False means a recent result or an error is available via get(). */
+bool app_bme280_request(void);
+
+/* Service a pending request and expire cached results. Only this call uses I2C. */
 void app_bme280_process(void);
 
-/* Foreground only. Copies saved readings without I/O. An acquisition error makes
- * them unavailable until the next success; deferring an unstarted read keeps them.
- * Returns false before the first success, after an error or for NULL.
- * On false, out remains unchanged. Readings do not expire by age. */
+/* Copy a recent sample without requesting another. On false, out is unchanged. */
 bool app_bme280_get(app_bme280_readings_t* out);
 
 #ifdef __cplusplus

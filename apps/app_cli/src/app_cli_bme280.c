@@ -48,6 +48,16 @@ static bool prv_print_readings(bool compact) {
 }
 
 /**
+ * \brief           Report a single reading in the full command format
+ * \param[in]       elapsed_ms: Unused for single reads
+ * \return          Output status
+ */
+static app_cli_watch_result_t prv_single_update(uint32_t elapsed_ms) {
+    (void)elapsed_ms;
+    return prv_print_readings(false) ? APP_CLI_WATCH_PRINTED : APP_CLI_WATCH_WAITING;
+}
+
+/**
  * \brief           Print an update or keep waiting for a sensor sample
  * \param[in]       elapsed_ms: Time since the prior update, unused.
  * \return          Monitor result.
@@ -59,7 +69,14 @@ static app_cli_watch_result_t prv_watch_update(uint32_t elapsed_ms) {
 
 static const app_cli_watch_t bme280_watch = {
     .name = "BME280",
+    .pending = app_bme280_request,
     .update = prv_watch_update,
+};
+
+static const app_cli_watch_t bme280_once = {
+    .name = "BME280",
+    .pending = app_bme280_request,
+    .update = prv_single_update,
 };
 
 /**
@@ -86,9 +103,8 @@ static WSH_SHELL_RET_STATE_t prv_handler(
 
     if (values[OPT_WATCH] != NULL) {
         app_cli_watch_start(&bme280_watch);
-    }
-    if (!prv_print_readings(values[OPT_WATCH] != NULL)) {
-        WSH_SHELL_PRINT_WARN("BME280 readings unavailable\n");
+    } else {
+        app_cli_watch_once(&bme280_once);
     }
     return WSH_SHELL_RET_STATE_SUCCESS;
 }

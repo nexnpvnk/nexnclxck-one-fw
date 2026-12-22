@@ -52,6 +52,8 @@
 /* Startup and behavior parameters below are never stored in Flash. */
 #define APP_CFG_HV_TARGET_V               180U
 #define APP_CFG_BME280_SAMPLE_INTERVAL_MS 250U
+#define APP_CFG_BME280_PREFETCH_MS        250U
+#define APP_CFG_BME280_REQUEST_TIMEOUT_MS 250U
 #define APP_CFG_TEMPERATURE_RGB           {255U, 60U, 0U}
 #define APP_CFG_HUMIDITY_RGB              {0U, 96U, 255U}
 #define APP_CFG_PRESSURE_RGB              {0U, 255U, 96U}

@@ -21,16 +21,23 @@ static struct bme280_dev sensor;
 static bme280_port_t port;
 
 static app_bme280_readings_t latest;
-static bool valid;
+
+static enum {
+    SAMPLE_IDLE,
+    SAMPLE_START,
+    SAMPLE_READ,
+    SAMPLE_READY,
+    SAMPLE_FAILED,
+} phase;
 
 static uint32_t measurement_delay_ms;
+static uint32_t requested_ms;
 static uint32_t last_start_ms;
 static uint32_t last_poll_ms;
 static uint32_t poll_interval_ms;
 
 static uint8_t failures;
 static bool initialized;
-static bool measuring;
 
 /* Return a retry interval for temporary transport unavailability.
  * Zero means the result is not a shared-bus deferral. */
@@ -89,13 +96,43 @@ static int8_t prv_init_sensor(void) {
 }
 
 /**
- * \brief           Start a forced conversion or collect its result on a later foreground pass
+ * \brief           Share a recent result or queue one forced conversion for all consumers
+ * \return          True while the request is pending, false for a cached result or a retry delay
+ */
+bool app_bme280_request(void) {
+    if (phase == SAMPLE_IDLE) {
+        requested_ms = bsp_time_ms();
+        poll_interval_ms = 0U;
+        phase = SAMPLE_START;
+    }
+    return phase == SAMPLE_START || phase == SAMPLE_READ;
+}
+
+/**
+ * \brief           Service a single requested conversion without polling the bus while idle
  */
 void app_bme280_process(void) {
     struct bme280_data data;
-    uint32_t now = bsp_time_ms();
+    uint32_t now;
     int8_t result;
 
+    if (phase == SAMPLE_IDLE) {
+        return;
+    }
+    now = bsp_time_ms();
+    if (phase == SAMPLE_READY || phase == SAMPLE_FAILED) {
+        if (now - last_poll_ms >= poll_interval_ms) {
+            phase = SAMPLE_IDLE;
+        }
+        return;
+    }
+    if (now - requested_ms >= APP_CFG_BME280_REQUEST_TIMEOUT_MS) {
+        /* Bound a shared-bus deferral without penalizing the sensor. */
+        phase = SAMPLE_FAILED;
+        last_poll_ms = now;
+        poll_interval_ms = BME280_RETRY_INTERVAL_MS;
+        return;
+    }
     if ((uint32_t)(now - last_poll_ms) < poll_interval_ms) {
         return;
     }
@@ -107,8 +144,7 @@ void app_bme280_process(void) {
         return;
     }
 
-    if (measuring) {
-        measuring = false;
+    if (phase == SAMPLE_READ) {
         result = bme280_get_sensor_data(BME280_ALL, &data, &sensor);
     } else {
         last_start_ms = now;
@@ -117,16 +153,12 @@ void app_bme280_process(void) {
             result = bme280_set_sensor_mode(BME280_POWERMODE_FORCED, &sensor);
         }
         if (result == BME280_OK) {
-            measuring = true;
+            phase = SAMPLE_READ;
             last_poll_ms = bsp_time_ms();
             poll_interval_ms = measurement_delay_ms;
             return;
         }
     }
-
-    /* Keep the normal interval start-to-start, independent of conversion time. */
-    last_poll_ms = last_start_ms;
-    valid = result == BME280_OK;
 
     /*
      * The bus can become unavailable during a transaction
@@ -138,11 +170,17 @@ void app_bme280_process(void) {
         if (delay != 0U) {
             last_poll_ms = bsp_time_ms();
             poll_interval_ms = delay;
+            if (port.status == UI2C_STATUS_NOT_INITIALIZED) {
+                phase = SAMPLE_FAILED;
+            }
             return;
         }
     }
 
-    if (valid) {
+    /* Keep the normal interval start-to-start, independent of conversion time. */
+    last_poll_ms = last_start_ms;
+    phase = result == BME280_OK ? SAMPLE_READY : SAMPLE_FAILED;
+    if (phase == SAMPLE_READY) {
         latest = (app_bme280_readings_t){
             .temperature_centi_c = data.temperature,
             .pressure_centi_pa = data.pressure,
@@ -162,8 +200,13 @@ void app_bme280_process(void) {
     poll_interval_ms = initialized ? APP_CFG_BME280_SAMPLE_INTERVAL_MS : BME280_RETRY_INTERVAL_MS;
 }
 
+/**
+ * \brief           Copy a cached sample without accessing the bus
+ * \param[out]      out: Destination for all three readings
+ * \return          True when a sample was copied
+ */
 bool app_bme280_get(app_bme280_readings_t* out) {
-    if (out == NULL || !valid) {
+    if (out == NULL || phase != SAMPLE_READY) {
         return false;
     }
     *out = latest;

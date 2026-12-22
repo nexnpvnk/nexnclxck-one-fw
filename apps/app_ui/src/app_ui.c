@@ -45,6 +45,7 @@ static uint8_t digit_dot_count;
 static bool initialized;
 static bool view_started;
 static bool manual;
+static int8_t pending_step; /* Keep the requested direction until the first sample arrives. */
 static uint8_t pending_menu_keys;
 static bool transition_frame_present;
 static bool temporary_frame_present;
@@ -153,6 +154,7 @@ static void prv_schedule(uint32_t now) {
     if (was_dim != (night && !waking)) {
         screen = SCREEN_TIME;
         manual = false;
+        pending_step = 0;
         screen_started_ms = now;
         prv_defer_cathode_exercise(now);
         app_ui_effect_reset();
@@ -180,6 +182,7 @@ nixie_status_t app_ui_init(nixie_issue_t* issue) {
     layout = profile->layout;
     screen = SCREEN_TIME;
     manual = false;
+    pending_step = 0;
     app_ui_menu_reset();
     temporary_frame_present = false;
     pending_menu_keys = 0U;
@@ -226,44 +229,6 @@ static uint8_t prv_numeric_top_point(void) {
     return layout->digit_count == APP_UI_TIME_HMS_DIGITS ? APP_DISPLAY_POINT_RIGHT_TOP : APP_DISPLAY_POINT_LEFT_TOP;
 }
 
-static bool prv_screen_available(screen_t candidate, bool date_valid, const app_bme280_readings_t* readings) {
-    if (candidate == SCREEN_TIME) {
-        return true;
-    }
-    if (candidate == SCREEN_DATE) {
-        return date_valid;
-    }
-    if (readings == NULL) {
-        return false;
-    }
-    return candidate != SCREEN_TEMPERATURE ||
-           readings->temperature_centi_c >= 0 ||
-           layout->points[prv_numeric_top_point()] != NIXIE_CHANNEL_UNASSIGNED;
-}
-
-static void prv_step_screen(int8_t direction) {
-    uint32_t now = bsp_time_ms();
-    app_bme280_readings_t readings;
-    const app_bme280_readings_t* sample = app_bme280_get(&readings) ? &readings : NULL;
-    app_clock_datetime_t datetime;
-    bool time_valid = false;
-    bool date_valid = prv_read_clock(&datetime, &time_valid) && time_valid && app_clock_datetime_is_valid(&datetime);
-    if (!prv_screen_available(screen, date_valid, sample)) {
-        screen = SCREEN_TIME;
-    }
-    for (uint8_t idx = 0U; idx < SCREEN_COUNT; ++idx) {
-        screen = direction > 0 ? (screen_t)((screen + 1U) % SCREEN_COUNT)
-                               : (screen_t)((screen + SCREEN_COUNT - 1U) % SCREEN_COUNT);
-        if (prv_screen_available(screen, date_valid, sample)) {
-            break;
-        }
-    }
-    manual = true;
-    view_started = true;
-    screen_started_ms = now;
-    last_poll_ms = now - APP_UI_POLL_MS;
-}
-
 /**
  * \brief           Close the menu and resume the regular time screen
  * \param[in]       now: Monotonic time in milliseconds
@@ -277,6 +242,7 @@ void app_ui_resume_time(uint32_t now) {
     pending_menu_keys = 0U;
     screen = SCREEN_TIME;
     manual = false;
+    pending_step = 0;
     view_started = true;
     screen_started_ms = now;
     last_poll_ms = now - APP_UI_POLL_MS;
@@ -357,7 +323,8 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
         } else if (key == APP_UI_KEY_FN && screen == SCREEN_TIME) {
             fn_state = FN_CLOCK_HELD;
         } else if (arrow) {
-            prv_step_screen(key == APP_UI_KEY_RIGHT ? 1 : -1);
+            pending_step = key == APP_UI_KEY_RIGHT ? 1 : -1;
+            view_started = true;
         }
         if (!night) {
             (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_SOUND_DURATION_MS);
@@ -400,6 +367,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
     if (app_ui_menu_active()) {
         app_ui_menu_input(key, event, now);
     } else if (key == APP_UI_KEY_OK) {
+        pending_step = 0;
         app_ui_menu_open(now, event == APP_UI_EVENT_LONG_PRESS);
     } else {
         if (fn_state == FN_SYNC_ARMED) {
@@ -807,6 +775,82 @@ static void prv_show_countdown_or_alert(uint32_t now, bool can_render) {
 }
 
 /**
+ * \brief           Find the next candidate without touching the sensor
+ * \param[in]       current: Starting screen
+ * \param[in]       step: Signed manual direction or zero for automatic advance
+ * \param[in]       date_valid: Whether the date can be shown
+ * \return          Next enabled screen, with time always available
+ */
+static screen_t prv_next_screen(screen_t current, int8_t step, bool date_valid) {
+    const uint16_t* options = app_settings_schedule()->options;
+
+    do {
+        current = step < 0 ? (screen_t)((current + SCREEN_COUNT - 1U) % SCREEN_COUNT)
+                           : (screen_t)((current + 1U) % SCREEN_COUNT);
+    } while (current != SCREEN_TIME &&
+             ((step == 0 && options[current] == 0U) || (current == SCREEN_DATE && !date_valid)));
+    return current;
+}
+
+/**
+ * \brief           Prepare the next sensor view and commit navigation only when its data is ready
+ * \param[in]       now: Monotonic time in milliseconds
+ * \param[in]       date_valid: Whether the date can be shown
+ * \param[in]       can_render: Whether the display is available
+ * \param[out]      sample: Required readings when selecting a sensor screen
+ * \return          True when a frame can be rendered
+ */
+static bool prv_select_screen(uint32_t now, bool date_valid, bool can_render, app_bme280_readings_t* sample) {
+    const uint16_t* options = app_settings_schedule()->options;
+    screen_t candidate = screen;
+    uint32_t elapsed = now - screen_started_ms;
+    uint32_t duration = manual ? APP_CFG_MANUAL_SCREEN_MS : (uint32_t)options[screen] * 1000U;
+    bool blackout = night && !waking && options[UI_NIGHT_DISPLAY] == 0U && options[UI_NIGHT_LIGHT] == 0U;
+    bool automatic = options[SCREEN_TIME] != 0U && (!night || (!waking && !blackout && options[UI_NIGHT_AUTO] != 0U));
+    bool held = (pending_menu_keys & (1U << APP_UI_KEY_FN)) != 0U;
+    bool advance = (!held && (manual || automatic) && elapsed >= duration) ||
+                   (!manual && !automatic && screen != SCREEN_TIME) ||
+                   (screen == SCREEN_DATE && !date_valid);
+
+    if (pending_step != 0) {
+        candidate = prv_next_screen(screen, pending_step, date_valid);
+    } else if (advance) {
+        candidate = manual || !automatic ? SCREEN_TIME : prv_next_screen(screen, 0, date_valid);
+    } else if (can_render &&
+               !manual &&
+               automatic &&
+               !held &&
+               screen < SCREEN_TEMPERATURE &&
+               duration - elapsed <= APP_CFG_BME280_PREFETCH_MS &&
+               prv_next_screen(screen, 0, date_valid) >= SCREEN_TEMPERATURE) {
+        (void)app_bme280_request();
+    }
+
+    if (can_render && candidate >= SCREEN_TEMPERATURE) {
+        bool available;
+
+        if (app_bme280_request()) {
+            return false; /* Keep the accepted frame and retry on the next UI poll. */
+        }
+        available = app_bme280_get(sample);
+        while (candidate >= SCREEN_TEMPERATURE &&
+               (!available || (candidate == SCREEN_TEMPERATURE &&
+                               sample->temperature_centi_c < 0 &&
+                               layout->points[prv_numeric_top_point()] == NIXIE_CHANNEL_UNASSIGNED))) {
+            candidate =
+                pending_step == 0 && manual ? SCREEN_TIME : prv_next_screen(candidate, pending_step, date_valid);
+        }
+    }
+    if (pending_step != 0 || advance || candidate != screen) {
+        screen = candidate;
+        manual = pending_step != 0;
+        pending_step = 0;
+        screen_started_ms = now;
+    }
+    return can_render;
+}
+
+/**
  * \brief           Refresh the selected view while honoring alert priority
  * \param[in]       now: Monotonic timestamp in milliseconds
  * \param[in]       can_render: Whether the display is available
@@ -814,14 +858,11 @@ static void prv_show_countdown_or_alert(uint32_t now, bool can_render) {
 static void prv_update_view(uint32_t now, bool can_render) {
     app_clock_datetime_t datetime;
     app_bme280_readings_t readings;
-    const app_bme280_readings_t* sample;
     const ledfx_rgb_t* indicator = NULL;
     const uint16_t* options = app_settings_schedule()->options;
     app_display_frame_t frame = {.element_count = board->element_count};
-    uint32_t duration;
     bool time_valid = false;
     bool date_valid;
-    bool automatic;
     bool formatted = true;
 
     if (alert_visible || timer_visible) {
@@ -840,30 +881,11 @@ static void prv_update_view(uint32_t now, bool can_render) {
         }
         return;
     }
-    if (can_render && !night && prv_run_cathode_exercise(now)) {
+    if (can_render && !night && pending_step == 0 && prv_run_cathode_exercise(now)) {
         return;
     }
     date_valid = time_valid && app_clock_datetime_is_valid(&datetime);
-    sample = app_bme280_get(&readings) ? &readings : NULL;
-    automatic = options[SCREEN_TIME] != 0U && (!night || (!waking && options[UI_NIGHT_AUTO] != 0U));
-    duration = manual ? APP_CFG_MANUAL_SCREEN_MS : (uint32_t)options[screen] * 1000U;
-    if (((pending_menu_keys & (1U << APP_UI_KEY_FN)) == 0U &&
-         (manual || automatic) &&
-         (uint32_t)(now - screen_started_ms) >= duration) ||
-        (!manual && !automatic && screen != SCREEN_TIME) ||
-        !prv_screen_available(screen, date_valid, sample)) {
-        if (manual || !automatic) {
-            screen = SCREEN_TIME;
-        } else {
-            do {
-                screen = (screen_t)((screen + 1U) % SCREEN_COUNT);
-            } while (screen != SCREEN_TIME &&
-                     (options[screen] == 0U || !prv_screen_available(screen, date_valid, sample)));
-        }
-        manual = false;
-        screen_started_ms = now;
-    }
-    if (!can_render) {
+    if (!prv_select_screen(now, date_valid, can_render, &readings)) {
         return;
     }
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
@@ -878,7 +900,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
             }
             break;
         case SCREEN_TEMPERATURE: {
-            int32_t temperature_centi = sample->temperature_centi_c;
+            int32_t temperature_centi = readings.temperature_centi_c;
             uint32_t magnitude = temperature_centi < 0 ? 0U - (uint32_t)temperature_centi : (uint32_t)temperature_centi;
             formatted = prv_render_number(
                 frame.symbols,
@@ -893,7 +915,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
             formatted = prv_render_number(
                 frame.symbols,
                 &frame.dot_elements,
-                (sample->humidity_centi_percent + 5U) / 10U,
+                (readings.humidity_centi_percent + 5U) / 10U,
                 true,
                 false
             );
@@ -904,7 +926,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
             formatted = prv_render_number(
                 frame.symbols,
                 &frame.dot_elements,
-                (sample->pressure_centi_pa * 10U + 66661U) / 133322U,
+                (readings.pressure_centi_pa * 10U + 66661U) / 133322U,
                 false,
                 false
             );
