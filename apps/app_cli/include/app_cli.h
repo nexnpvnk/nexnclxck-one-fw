@@ -23,11 +23,13 @@ typedef enum {
 
 typedef struct {
     const char* name;
+    bool (*pending)(void); /* Optional. Request a sample and defer output while it is pending. */
     app_cli_watch_result_t (*update)(uint32_t elapsed_ms);
 } app_cli_watch_t;
 
-/* One active monitor. The source must have static lifetime and be ready before starting. */
+/* One active monitor and one outstanding single read. Sources have static lifetime. */
 void app_cli_watch_start(const app_cli_watch_t* source);
+void app_cli_watch_once(const app_cli_watch_t* source);
 void app_cli_watch_cancel(void);
 #endif /* APP_CLI_DEVICE_COMMANDS */
 

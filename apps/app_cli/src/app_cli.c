@@ -102,11 +102,25 @@ bool app_cli_init(WshShell_t* shell) {
 #if APP_CLI_DEVICE_COMMANDS
 static struct {
     const app_cli_watch_t* source;
-    uint32_t last_print_ms;
+    const app_cli_watch_t* once;
+    uint32_t last_update_ms;
+    bool waiting;
 } watch;
 
+/** \brief           Stop periodic output and discard any outstanding single read */
 void app_cli_watch_cancel(void) {
     watch.source = NULL;
+    watch.once = NULL;
+}
+
+/**
+ * \brief           Schedule a single asynchronous response without replacing the active monitor
+ * \param[in]       source: Static descriptor for the requested output
+ */
+void app_cli_watch_once(const app_cli_watch_t* source) {
+    if (source != NULL && source->pending != NULL && source->update != NULL && source->name != NULL) {
+        watch.once = source;
+    }
 }
 
 /**
@@ -121,7 +135,9 @@ void app_cli_watch_start(const app_cli_watch_t* source) {
         WSH_SHELL_PRINT_INFO("%s monitor replaced by %s\n", watch.source->name, source->name);
     }
     watch.source = source;
-    watch.last_print_ms = bsp_time_ms();
+    watch.last_update_ms = bsp_time_ms();
+    /* Synchronous sources already print the initial status in their handler. */
+    watch.waiting = source->pending != NULL;
     WSH_SHELL_PRINT_SYS("%s watch\n", source->name);
 }
 
@@ -130,37 +146,53 @@ void app_cli_watch_start(const app_cli_watch_t* source) {
  * \param[in]       shell: Initialized shell whose pending input and cursor are preserved.
  */
 void app_cli_process(const WshShell_t* shell) {
-    if (watch.source == NULL) {
+    const app_cli_watch_t* source;
+    const WshShellIO_CommandLine_t* command_line = &shell->CommandLine;
+    uint32_t elapsed_ms = 0U;
+
+    if (watch.source == NULL && watch.once == NULL) {
         return;
     }
     if (!WshShell_IsAuth(shell) || shell->Interact.Handler != NULL) {
-        watch.source = NULL;
+        app_cli_watch_cancel();
         return;
     }
-    if (bsp_time_ms() - watch.last_print_ms < APP_CLI_WATCH_INTERVAL_MS) {
-        return;
+    if (watch.once != NULL && !watch.once->pending()) {
+        source = watch.once;
+        watch.once = NULL;
+    } else {
+        uint32_t now = bsp_time_ms();
+
+        source = watch.source;
+        if (source == NULL || (!watch.waiting && now - watch.last_update_ms < APP_CLI_WATCH_INTERVAL_MS)) {
+            return;
+        }
+        if (!watch.waiting) {
+            elapsed_ms = now - watch.last_update_ms;
+            watch.last_update_ms = now;
+        }
+        watch.waiting = source->pending != NULL && source->pending();
+        if (watch.waiting) {
+            return;
+        }
     }
 
     WSH_SHELL_PRINT("\r\033[2K");
-    /* Timestamp consecutive samples after clearing the terminal line. */
-    uint32_t now = bsp_time_ms();
-    uint32_t elapsed_ms = now - watch.last_print_ms;
-
-    watch.last_print_ms = now;
-    switch (watch.source->update(elapsed_ms)) {
+    switch (source->update(elapsed_ms)) {
         case APP_CLI_WATCH_PRINTED:
             break;
         case APP_CLI_WATCH_WAITING:
-            WSH_SHELL_PRINT_WARN("%s readings unavailable\n", watch.source->name);
+            WSH_SHELL_PRINT_WARN("%s readings unavailable\n", source->name);
             break;
         case APP_CLI_WATCH_UNAVAILABLE:
         default:
-            WSH_SHELL_PRINT_ERR("%s monitor stopped. Status unavailable\n", watch.source->name);
-            watch.source = NULL;
+            WSH_SHELL_PRINT_ERR("%s monitor stopped. Status unavailable\n", source->name);
+            if (source == watch.source) {
+                watch.source = NULL;
+            }
             break;
     }
     /* RefreshConsoleFromInterBuff moves the cursor to the end of the input. */
-    const WshShellIO_CommandLine_t* command_line = &shell->CommandLine;
     WSH_SHELL_PRINT("%s", shell->PS1);
     WshShellIO_PrintInterBuff(command_line);
     if (command_line->Len > command_line->CursorPos) {
