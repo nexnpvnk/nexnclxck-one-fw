@@ -153,13 +153,9 @@ void app_main(void) {
         app_bme280_process();
         bsp_i2c_process();
         if (console) {
-#if APP_CLI_DEVICE_COMMANDS
             shell_process(&shell, app_cli_watch_cancel);
             /* Handle cancellation and commands before the next periodic CLI output. */
             app_cli_process(&shell);
-#else
-            shell_process(&shell, NULL);
-#endif /* APP_CLI_DEVICE_COMMANDS */
         }
         save = app_settings_process();
         if (save != APP_SETTINGS_WAIT_LIGHT) {

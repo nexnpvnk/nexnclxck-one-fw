@@ -9,6 +9,7 @@
 #include "app_cli_display.h"
 #include "app_cli_info.h"
 #include "app_cli_light.h"
+#include "bsp_time.h"
 #include "bsp_uart.h"
 #include "wsh_shell.h"
 
@@ -16,10 +17,9 @@
 #include "app_cli_bme280.h"
 #include "app_cli_buzzer.h"
 #include "app_cli_hv.h"
-#include "bsp_time.h"
+#endif /* APP_CLI_DEVICE_COMMANDS */
 
 #define APP_CLI_WATCH_INTERVAL_MS 1000U
-#endif /* APP_CLI_DEVICE_COMMANDS */
 
 const WshShellOption_t app_cli_read_options[] = {
     {APP_CLI_OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show status")},
@@ -99,7 +99,6 @@ bool app_cli_init(WshShell_t* shell) {
            WSH_SHELL_RET_STATE_SUCCESS;
 }
 
-#if APP_CLI_DEVICE_COMMANDS
 static struct {
     const app_cli_watch_t* source;
     const app_cli_watch_t* once;
@@ -162,9 +161,14 @@ void app_cli_process(const WshShell_t* shell) {
         watch.once = NULL;
     } else {
         uint32_t now = bsp_time_ms();
+        uint32_t interval_ms;
 
         source = watch.source;
-        if (source == NULL || (!watch.waiting && now - watch.last_update_ms < APP_CLI_WATCH_INTERVAL_MS)) {
+        if (source == NULL) {
+            return;
+        }
+        interval_ms = source->interval_ms != 0U ? source->interval_ms : APP_CLI_WATCH_INTERVAL_MS;
+        if (!watch.waiting && now - watch.last_update_ms < interval_ms) {
             return;
         }
         if (!watch.waiting) {
@@ -199,8 +203,6 @@ void app_cli_process(const WshShell_t* shell) {
         WSH_SHELL_PRINT("\033[%uD", (unsigned)(command_line->Len - command_line->CursorPos));
     }
 }
-
-#endif /* APP_CLI_DEVICE_COMMANDS */
 
 #if WSH_SHELL_CMD_PRINT_OPT_OVERVIEW
 /**

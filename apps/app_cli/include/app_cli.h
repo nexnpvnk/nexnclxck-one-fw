@@ -12,7 +12,6 @@ extern "C" {
 
 bool app_cli_init(WshShell_t* shell);
 
-#if APP_CLI_DEVICE_COMMANDS
 void app_cli_process(const WshShell_t* shell);
 
 typedef enum {
@@ -23,6 +22,7 @@ typedef enum {
 
 typedef struct {
     const char* name;
+    uint16_t interval_ms;  /* Zero selects the default one-second interval. */
     bool (*pending)(void); /* Optional. Request a sample and defer output while it is pending. */
     app_cli_watch_result_t (*update)(uint32_t elapsed_ms);
 } app_cli_watch_t;
@@ -31,7 +31,6 @@ typedef struct {
 void app_cli_watch_start(const app_cli_watch_t* source);
 void app_cli_watch_once(const app_cli_watch_t* source);
 void app_cli_watch_cancel(void);
-#endif /* APP_CLI_DEVICE_COMMANDS */
 
 #ifdef __cplusplus
 }
