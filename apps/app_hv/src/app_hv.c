@@ -291,7 +291,7 @@ bool app_hv_process(void) {
 }
 
 /**
- * \brief           Quiesce PWM until a new sample and the next foreground start
+ * \brief           Stop PWM before a Flash write without cancelling the requested start
  */
 void app_hv_pause_for_flash(void) {
     if (hv.state == APP_HV_RUNNING || hv.state == APP_HV_STARTING) {
@@ -300,8 +300,14 @@ void app_hv_pause_for_flash(void) {
         if (hv.state == APP_HV_OFF) {
             hv.last_attempt_ms = bsp_time_ms() - HV_RETRY_DELAY_MS;
         }
-        hv.have_sample = false;
     }
+}
+
+/** \brief           Require fresh feedback after Flash, including for a queued or manual start */
+void app_hv_resume_after_flash(void) {
+    bsp_hv_invalidate_feedback();
+    /* Clear last so an IRQ before the sequence barrier cannot seed the filter. */
+    hv.have_sample = false;
 }
 
 bool app_hv_set_voltage(uint16_t voltage_v) {

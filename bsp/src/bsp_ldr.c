@@ -15,8 +15,8 @@
 #define BSP_LDR_SAMPLE_TIMEOUT_MS 10U
 #define BSP_LDR_MAX_AGE_MS        150U
 
-/* Only the ADC IRQ writes these fields. Keep the published window separate
- * from the accumulator so the foreground never sees a partial average. */
+/* Foreground invalidation masks the ADC IRQ. Keep the published window
+ * separate from the accumulator so readers never see a partial average. */
 static struct {
     uint32_t sum;
     volatile uint32_t window_sum;

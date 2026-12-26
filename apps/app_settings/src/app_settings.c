@@ -207,6 +207,7 @@ static bool prv_save_preferences(void) {
     app_display_status_t display;
     app_hv_status_t hv;
     app_sound_settings_t sound;
+    bool saved;
 
     if (app_hv_get_status(&hv)) {
         preferences.hv_target_v = hv.target_v;
@@ -234,7 +235,9 @@ static bool prv_save_preferences(void) {
     /* Single-bank Flash stalls instruction fetch, including the ADC and scan ISRs. */
     app_hv_pause_for_flash();
     (void)app_display_process(false);
-    return bsp_settings_write(&preferences, sizeof(preferences));
+    saved = bsp_settings_write(&preferences, sizeof(preferences));
+    app_hv_resume_after_flash();
+    return saved;
 }
 
 /**

@@ -15,6 +15,8 @@
 #define BSP_ADC_CONFIG                                                                                                 \
     (ADC_CFGR1_EXTSEL_0 | ADC_CFGR1_EXTSEL_1 | ADC_CFGR1_EXTEN_0 | ADC_CFGR1_SCANDIR | ADC_CFGR1_WAIT)
 
+static volatile bool discard_until_eos;
+
 /** \brief           Configure ADC1 for IN2 first at the PWM phase, then IN1 after the IN2 read */
 void bsp_adc_hw_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
@@ -89,6 +91,12 @@ void bsp_adc_arm(void) {
     ADC1->CR |= ADC_CR_ADSTART;
 }
 
+/** \brief           Discard the partial light window and drain any conversion held by WAIT */
+void bsp_adc_discard_sequence(void) {
+    discard_until_eos = true;
+    bsp_ldr_invalidate();
+}
+
 /**
  * \brief           Check the live IN2 watchdog flag before enabling the HV output
  * \return          True while a watchdog event awaits processing
@@ -117,7 +125,8 @@ void bsp_hv_adc_irq(void) {
     ADC1->ISR = flags & (ADC_ISR_EOS | ADC_ISR_AWD);
     raw = have_sample ? (uint16_t)ADC1->DR : 0U;
     if (have_sample && (flags & ADC_ISR_EOS) == 0U) {
-        bsp_hv_adc_sample(raw, watchdog);
+        /* Keep OVP active even when the conversion cannot be used for control. */
+        bsp_hv_adc_sample(raw, watchdog, !discard_until_eos);
         return;
     }
     /* AWD without an IN2 result must suspend PWM without counting an HV sample. */
@@ -125,6 +134,10 @@ void bsp_hv_adc_irq(void) {
         bsp_hv_ovp_hold();
     }
     if (have_sample) {
-        bsp_ldr_sample(raw);
+        if (discard_until_eos) {
+            discard_until_eos = false;
+        } else {
+            bsp_ldr_sample(raw);
+        }
     }
 }

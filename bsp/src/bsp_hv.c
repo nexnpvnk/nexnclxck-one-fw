@@ -62,6 +62,7 @@ static struct {
     volatile uint16_t adc_raw;
     volatile uint32_t duty_q16;
     uint8_t ovp_samples;
+    volatile bool sample_valid;
     volatile bool ovp_suspended;
 
     volatile bool enabled;
@@ -199,6 +200,16 @@ bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
     return true;
 }
 
+/** \brief           Block PWM restart until the ADC delivers a clean sample from a new sequence */
+void bsp_hv_invalidate_feedback(void) {
+    uint32_t primask = __get_PRIMASK();
+
+    __disable_irq();
+    hv.sample_valid = false;
+    bsp_adc_discard_sequence();
+    __set_PRIMASK(primask);
+}
+
 bool bsp_hv_set_enabled(bool enabled) {
     if (!hv.initialized) {
         return false;
@@ -222,7 +233,7 @@ bool bsp_hv_set_enabled(bool enabled) {
         hv.fault == BSP_HV_FAULT_SHUTDOWN;
     bool ready =
         recoverable &&
-        hv.samples != 0U &&
+        hv.sample_valid &&
         hv.adc_raw < BSP_HV_OVP_RAW &&
         (TIM17->CCER & TIM_CCER_CC1E) != 0U &&
         (TIM17->CR1 & TIM_CR1_CEN) != 0U &&
@@ -370,8 +381,9 @@ void bsp_hv_ovp_hold(void) {
  * \brief           Process one IN2 result for protection and closed-loop control
  * \param[in]       raw: HV feedback conversion
  * \param[in]       watchdog: Watchdog flag captured with this conversion
+ * \param[in]       fresh: Sequence started after the last feedback invalidation
  */
-void bsp_hv_adc_sample(uint16_t raw, bool watchdog) {
+void bsp_hv_adc_sample(uint16_t raw, bool watchdog, bool fresh) {
     uint32_t voltage;
     bool high = raw >= BSP_HV_OVP_RAW;
     bool valid;
@@ -406,7 +418,8 @@ void bsp_hv_adc_sample(uint16_t raw, bool watchdog) {
         }
     }
 
-    valid = !high && !watchdog && !hv.ovp_suspended;
+    valid = fresh && !high && !watchdog && !hv.ovp_suspended;
+    hv.sample_valid = valid;
     /* Suspect samples cannot change either the application's filter or PI. */
     if (hv.callback != NULL) {
         hv.callback(voltage, hv.fault, valid, hv.callback_arg);

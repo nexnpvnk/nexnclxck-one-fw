@@ -48,6 +48,8 @@ typedef struct {
 bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg);
 
 bool bsp_hv_set_enabled(bool enabled);
+/* Foreground only, with PWM stopped. Reject feedback spanning a Flash operation. */
+void bsp_hv_invalidate_feedback(void);
 /* Round once, directly to the current timer tick; values above the duty limit
  * are rejected. Telemetry still reports duty in integer permille. */
 bool bsp_hv_set_duty_q16(uint32_t duty_q16);

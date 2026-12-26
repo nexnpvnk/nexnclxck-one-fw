@@ -20,12 +20,15 @@ extern "C" {
 bool bsp_adc_init(uint16_t hv_limit_raw);
 void bsp_adc_arm(void);
 bool bsp_adc_watchdog_pending(void);
+/* Caller masks interrupts while invalidating both consumers. */
+void bsp_adc_discard_sequence(void);
 
 /* Called only from the shared ADC interrupt. */
-void bsp_hv_adc_sample(uint16_t raw, bool watchdog);
+void bsp_hv_adc_sample(uint16_t raw, bool watchdog, bool fresh);
 void bsp_hv_ovp_hold(void);
 void bsp_hv_adc_overrun(void);
 void bsp_ldr_sample(uint16_t raw);
+/* ADC interrupt or foreground with interrupts masked. */
 void bsp_ldr_invalidate(void);
 
 #ifdef __cplusplus
