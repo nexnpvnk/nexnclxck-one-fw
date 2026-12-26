@@ -16,6 +16,7 @@
 _Static_assert(APP_CFG_RESET_HOLD_MS > 0U && APP_CFG_LONG_PRESS_MS > 0U, "Button holds need a positive duration");
 
 static lwbtn_btn_t buttons[BSP_BUTTON_COUNT];
+static uint32_t presses[BSP_BUTTON_COUNT];
 static bool long_press_reported[BSP_BUTTON_COUNT];
 static uint32_t last_process_ms;
 static bool consume_fn;
@@ -93,6 +94,7 @@ static void prv_button_event(lwbtn_t* group, lwbtn_btn_t* button, lwbtn_evt_t ev
 
     switch (event) {
         case LWBTN_EVT_ONPRESS:
+            ++presses[idx];
             long_press_reported[idx] = false;
 
             app_ui_handle_input(ui_keys[idx], APP_UI_EVENT_PRESS);
@@ -137,5 +139,28 @@ void app_input_process(void) {
 
     for (idx = 0; idx < BSP_BUTTON_COUNT; ++idx) {
         prv_report_long_press(idx);
+    }
+}
+
+/**
+ * \brief           Snapshot physical and accepted key states without advancing debounce
+ * \param[out]      keys: One entry per logical UI key
+ */
+void app_input_get_status(app_input_key_status_t keys[APP_UI_KEY_COUNT]) {
+    uint8_t raw;
+
+    if (keys == NULL) {
+        return;
+    }
+    raw = bsp_buttons_get_pressed_mask();
+    for (size_t idx = 0U; idx < BSP_BUTTON_COUNT; ++idx) {
+        const bool pressed = lwbtn_is_btn_active(&buttons[idx]) != 0U;
+
+        keys[ui_keys[idx]] = (app_input_key_status_t){
+            .presses = presses[idx],
+            .raw = (raw & (1U << idx)) != 0U,
+            .pressed = pressed,
+            .held = pressed && long_press_reported[idx],
+        };
     }
 }

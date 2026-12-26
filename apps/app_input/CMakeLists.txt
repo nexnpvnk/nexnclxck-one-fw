@@ -7,8 +7,9 @@ target_include_directories(app_input PUBLIC
 )
 
 target_link_libraries(app_input
+    PUBLIC
+        app_ui
     PRIVATE
         bsp
         lwbtn
-        app_ui
 )
