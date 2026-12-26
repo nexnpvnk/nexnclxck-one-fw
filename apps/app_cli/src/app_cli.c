@@ -85,8 +85,8 @@ void app_cli_watch_start(const app_cli_watch_t* source) {
     watch.source = source;
     watch.more = false;
     watch.last_update_ms = bsp_time_ms();
-    /* Synchronous sources already print the initial status in their handler. */
-    watch.waiting = source->pending != NULL;
+    /* A panel owns its first frame, even when it needs no asynchronous preparation. */
+    watch.waiting = source->rows != 0U || source->pending != NULL;
     if (source->rows != 0U) {
         /* The shell ends the command with CRLF before printing the prompt. */
         WSH_SHELL_PRINT("\033[2J\033[%u;1H", (unsigned)source->rows);

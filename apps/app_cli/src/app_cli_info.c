@@ -12,7 +12,7 @@ static const WshShellOption_t options[] = {
     {OPT_DEFAULT, WSH_SHELL_OPT_NO(WSH_SHELL_OPT_ACCESS_READ, "Show device information")},
     {OPT_HELP, WSH_SHELL_OPT_HELP()},
     {OPT_WATCH,
-     WSH_SHELL_OPT_WO_PARAM(WSH_SHELL_OPT_ACCESS_READ, "-w", "--watch", "Live dashboard (1 Hz, Ctrl+C to stop)")},
+     WSH_SHELL_OPT_WO_PARAM(WSH_SHELL_OPT_ACCESS_READ, "-w", "--watch", "Live dashboard (100 ms, Ctrl+C to stop)")},
     {OPT_END, WSH_SHELL_OPT_END()},
 };
 

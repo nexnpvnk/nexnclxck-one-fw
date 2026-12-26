@@ -7,6 +7,9 @@
 
 #include "app_cli_info.h"
 
+#include <stdarg.h>
+#include <stdio.h>
+
 #include "app_alarm.h"
 #include "app_bme280.h"
 #include "app_cli.h"
@@ -27,10 +30,23 @@
 #include "bsp_ws2812.h"
 #include "wsh_shell.h"
 
+#define DASH_INTERVAL_MS 100U
+#define DASH_WIDTH       39U
+#define DASH_LEFT        1U
+#define DASH_RIGHT       (DASH_LEFT + DASH_WIDTH + 1U)
+
+#define DASH_CLOCK       "\033[0;30;46m"
+#define DASH_SENSOR      "\033[0;30;42m"
+#define DASH_OUTPUT      "\033[0;30;45m"
+#define DASH_POWER       "\033[0;30;43m"
+#define DASH_IO          "\033[0;37;44m"
+#define DASH_FAULT       "\033[1;37;41m"
+
 static uint32_t previous_samples;
 static uint32_t previous_ms;
 static uint8_t section;
 static bool have_samples;
+static bool environment_visible;
 
 /**
  * \brief           Format a switch in the console's status vocabulary
@@ -41,38 +57,87 @@ static const char* prv_on_off(bool enabled) {
     return enabled ? "on" : "off";
 }
 
-/** \brief           Show the RTC source and both applied and requested calibration */
+/**
+ * \brief           Replace exactly one half-row, keeping styles outside the width budget
+ * \param[in]       row: One-based terminal row
+ * \param[in]       column: First column of the block
+ * \param[in]       style: ANSI style or an empty string
+ * \param[in]       format: Plain text format without cursor movement or newlines
+ * \param[in]       ...: Values for the format string
+ */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 4, 5)))
+#endif /* defined(__GNUC__) || defined(__clang__) */
+static void prv_cell(uint8_t row, uint8_t column, const char* style, const char* format, ...) {
+    char text[DASH_WIDTH + 1U];
+    va_list args;
+
+    va_start(args, format);
+    if (vsnprintf(text, sizeof(text), format, args) < 0) {
+        text[0] = '\0';
+    }
+    va_end(args);
+    WSH_SHELL_PRINT(
+        "\033[%u;%uH%s%-*s" WSH_SHELL_ESC_RESET_STYLE,
+        (unsigned)row,
+        (unsigned)column,
+        style,
+        (int)DASH_WIDTH,
+        text
+    );
+}
+
+/** \brief           Show identity, calendar and both applied and requested trim */
 static void prv_print_clock(void) {
     static const char* const weekdays[] = {"n/a", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
     const app_clock_status_t status = app_clock_get_status();
     app_clock_datetime_t datetime;
 
-    WSH_SHELL_PRINT_SYS(
-        "nexnclxck ONE  |  LIVE 1 Hz  |  Tick %lu ms  |  Ctrl+C to stop\033[K\n",
+    WSH_SHELL_PRINT(
+        "\033[1;1H\033[1;37;44m  nexnclxck ONE     LIVE  %3u ms      Tick %10lu ms      Ctrl+C  stop     " WSH_SHELL_ESC_RESET_STYLE,
+        (unsigned)DASH_INTERVAL_MS,
         (unsigned long)bsp_time_ms()
+    );
+    prv_cell(
+        2U,
+        DASH_LEFT,
+        DASH_CLOCK,
+        " CLOCK                         %7s",
+        app_alarm_status()->night ? "night" : "day"
     );
     if (app_clock_get(&datetime)) {
         const char* weekday =
             (unsigned)datetime.weekday < WSH_SHELL_ARR_LEN(weekdays) ? weekdays[datetime.weekday] : "n/a";
 
-        WSH_SHELL_PRINT(
-            "Clock        : %04u-%02u-%02u %s %02u:%02u:%02u | %s\033[K\n",
+        prv_cell(
+            3U,
+            DASH_LEFT,
+            WSH_SHELL_ECS_SET_MODE_BOLD,
+            " %04u-%02u-%02u   %-3s             %02u:%02u:%02u",
             (unsigned)datetime.year,
             (unsigned)datetime.month,
             (unsigned)datetime.day,
             weekday,
             (unsigned)datetime.hour,
             (unsigned)datetime.minute,
-            (unsigned)datetime.second,
-            app_alarm_status()->night ? "night" : "day"
+            (unsigned)datetime.second
         );
     } else {
-        WSH_SHELL_PRINT("Clock        : n/a\033[K\n");
+        prv_cell(3U, DASH_LEFT, WSH_SHELL_COLOR_WARN, " Calendar unavailable");
     }
-    WSH_SHELL_PRINT(
-        "RTC          : %s | LSE %s | Trim %d ppm | Target %d ppm\033[K",
+    prv_cell(
+        4U,
+        DASH_LEFT,
+        status.rtc_ready && status.source_ready ? "" : WSH_SHELL_COLOR_WARN,
+        " RTC %-9s           LSE %9s",
         status.rtc_ready ? "ready" : "not ready",
-        status.source_ready ? "ready" : "not ready",
+        status.source_ready ? "ready" : "not ready"
+    );
+    prv_cell(
+        5U,
+        DASH_LEFT,
+        "",
+        " Trim %4d ppm         Target %4d ppm",
         (int)app_clock_calibration(),
         (int)status.trim_target_ppm
     );
@@ -92,31 +157,58 @@ static void prv_print_schedule(void) {
     } else if (alarm->timer == APP_TIMER_PAUSED) {
         timer = "paused";
     }
-    WSH_SHELL_PRINT(
-        "Alarm        : %02u:%02u %s | Chime %s | Timer %s %02lu:%02lu | Alert %s\033[K\n",
+    prv_cell(
+        6U,
+        DASH_LEFT,
+        "",
+        " Alarm %02u:%02u %-3s             Chime %3s",
         (unsigned)(settings->hhmm / 100U),
         (unsigned)(settings->hhmm % 100U),
         prv_on_off(settings->enabled),
-        prv_on_off(settings->chime),
-        timer,
+        prv_on_off(settings->chime)
+    );
+    prv_cell(
+        7U,
+        DASH_LEFT,
+        alarm->ringing ? DASH_POWER : "",
+        " Timer %02lu:%02lu %-7s         Alert %3s",
         (unsigned long)(seconds / 60U),
         (unsigned long)(seconds % 60U),
+        timer,
         prv_on_off(alarm->ringing)
     );
-    WSH_SHELL_PRINT(
-        "Night        : %s %02u:%02u-%02u:%02u | Tubes %u.%u %% | LEDs %u/255 | Cycle %s\033[K\n",
-        prv_on_off(values[UI_NIGHT_ENABLED] != 0U),
+    prv_cell(
+        8U,
+        DASH_LEFT,
+        DASH_CLOCK,
+        " NIGHT + SCREEN CYCLE              %3s",
+        prv_on_off(values[UI_NIGHT_ENABLED] != 0U)
+    );
+    prv_cell(
+        9U,
+        DASH_LEFT,
+        "",
+        " %02u:%02u - %02u:%02u          Auto cycle %3s",
         (unsigned)(values[UI_NIGHT_START] / 100U),
         (unsigned)(values[UI_NIGHT_START] % 100U),
         (unsigned)(values[UI_NIGHT_END] / 100U),
         (unsigned)(values[UI_NIGHT_END] % 100U),
-        (unsigned)(values[UI_NIGHT_DISPLAY] / 10U),
-        (unsigned)(values[UI_NIGHT_DISPLAY] % 10U),
-        (unsigned)values[UI_NIGHT_LIGHT],
         prv_on_off(values[UI_NIGHT_AUTO] != 0U)
     );
-    WSH_SHELL_PRINT(
-        "Screens (s)  : Time %u | Date %u | Temp %u | RH %u | Pressure %u\033[K",
+    prv_cell(
+        10U,
+        DASH_LEFT,
+        "",
+        " Tubes %3u.%u %%            LEDs %3u/255",
+        (unsigned)(values[UI_NIGHT_DISPLAY] / 10U),
+        (unsigned)(values[UI_NIGHT_DISPLAY] % 10U),
+        (unsigned)values[UI_NIGHT_LIGHT]
+    );
+    prv_cell(
+        11U,
+        DASH_LEFT,
+        "",
+        " Time%3us Date%3us T%3us RH%3us P%3us",
         (unsigned)values[SCREEN_TIME],
         (unsigned)values[SCREEN_DATE],
         (unsigned)values[SCREEN_TEMPERATURE],
@@ -125,112 +217,191 @@ static void prv_print_schedule(void) {
     );
 }
 
-/** \brief           Read the completed BME280 request and the latest independent ADC window */
+/** \brief           Share the UI sensor request without holding up faster dashboard sections */
 static void prv_print_sensors(void) {
     app_bme280_readings_t readings;
     bsp_ldr_reading_t light;
+    ui2c_t* bus = bsp_i2c_bus();
+    const char* state = "n/a";
 
-    if (app_bme280_get(&readings)) {
-        const int32_t temperature = readings.temperature_centi_c;
-        const uint32_t magnitude = temperature < 0 ? 0U - (uint32_t)temperature : (uint32_t)temperature;
-        const uint32_t humidity = readings.humidity_centi_percent;
-        /* Round Pa * 100 to integer mmHg, matching the display. */
-        const uint32_t pressure = (readings.pressure_centi_pa * 10U + 66661U) / 133322U;
+    if (ui2c_capabilities(bus) != 0U) {
+        state = ui2c_busy(bus) ? "busy" : "idle";
+    }
+    prv_cell(12U, DASH_LEFT, DASH_SENSOR, " BME280                       I2C %4s", state);
+    if (!app_bme280_request()) {
+        environment_visible = app_bme280_get(&readings);
+        if (environment_visible) {
+            const int32_t temperature = readings.temperature_centi_c;
+            const uint32_t magnitude = temperature < 0 ? 0U - (uint32_t)temperature : (uint32_t)temperature;
+            const uint32_t humidity = readings.humidity_centi_percent;
+            const uint32_t pressure = (readings.pressure_centi_pa * 10U + 66661U) / 133322U;
+            char degrees[14];
 
-        WSH_SHELL_PRINT(
-            "BME280       : %s%lu.%02lu C | RH %lu.%02lu %% | %lu mmHg\033[K\n",
-            temperature < 0 ? "-" : "",
-            (unsigned long)(magnitude / 100U),
-            (unsigned long)(magnitude % 100U),
-            (unsigned long)(humidity / 100U),
-            (unsigned long)(humidity % 100U),
-            (unsigned long)pressure
-        );
-    } else {
-        WSH_SHELL_PRINT("BME280       : n/a\033[K\n");
+            WSH_SHELL_SNPRINTF(
+                degrees,
+                sizeof(degrees),
+                "%s%lu.%02lu",
+                temperature < 0 ? "-" : "",
+                (unsigned long)(magnitude / 100U),
+                (unsigned long)(magnitude % 100U)
+            );
+            prv_cell(
+                13U,
+                DASH_LEFT,
+                "",
+                " Temp %6s C             RH %3lu.%02lu %%",
+                degrees,
+                (unsigned long)(humidity / 100U),
+                (unsigned long)(humidity % 100U)
+            );
+            prv_cell(14U, DASH_LEFT, "", " Pressure                    %4lu mmHg", (unsigned long)pressure);
+        }
+    }
+    if (!environment_visible) {
+        prv_cell(13U, DASH_LEFT, "", " Temp    n/a                   RH n/a");
+        prv_cell(14U, DASH_LEFT, "", " Pressure                         n/a");
     }
     if (bsp_ldr_get(&light)) {
-        WSH_SHELL_PRINT(
-            "GL5528       : %u.%u %% | ADC %u | Avg %u | PA1 %u mV\033[K",
+        prv_cell(
+            15U,
+            DASH_LEFT,
+            DASH_SENSOR,
+            " GL5528                        %3u.%u %%",
             (unsigned)(light.light_permille / 10U),
-            (unsigned)(light.light_permille % 10U),
+            (unsigned)(light.light_permille % 10U)
+        );
+        prv_cell(
+            16U,
+            DASH_LEFT,
+            "",
+            " ADC %4u    Avg %4u    PA1 %4u mV",
             (unsigned)light.raw,
             (unsigned)light.mean,
             (unsigned)light.voltage_mv
         );
     } else {
-        WSH_SHELL_PRINT("GL5528       : n/a\033[K");
+        prv_cell(15U, DASH_LEFT, DASH_SENSOR, " GL5528                            n/a");
+        prv_cell(16U, DASH_LEFT, "", " ADC  n/a    Avg  n/a    PA1     n/a");
     }
 }
 
-/** \brief           Read scan parameters and the accepted frame's global brightness */
+/** \brief           Read scan parameters and the confirmed transitions for the active panel */
 static void prv_print_display(void) {
     const app_display_layout_t* layout = app_display_profile()->layout;
-    app_display_status_t display;
-
-    if (!app_display_get_status(&display)) {
-        WSH_SHELL_PRINT(
-            "Tubes        : n/a\033[K\nScan         : %s\033[K",
-            nixie_status_name(app_display_last_issue().status)
-        );
-        return;
-    }
-    WSH_SHELL_PRINT(
-        "Tubes        : Set %u.%u %% | Effective %u.%u %% | %s | %s\033[K\n"
-        "Scan         : %u tubes | %u Hz | Blanking %u us | Separators %s\033[K",
-        (unsigned)(display.brightness_pm / 10U),
-        (unsigned)(display.brightness_pm % 10U),
-        (unsigned)(display.effective_brightness_pm / 10U),
-        (unsigned)(display.effective_brightness_pm % 10U),
-        app_settings_schedule()->options[UI_AMBIENT_DISPLAY] != 0U ? "auto" : "manual",
-        display.running ? "running" : "stopped",
-        layout != NULL ? (unsigned)layout->digit_count : 0U,
-        (unsigned)display.refresh_rate_hz,
-        (unsigned)display.blanking_time_us,
-        prv_on_off(display.separators_on)
-    );
-}
-
-/** \brief           Use the validated effect indices and the same names as the UI */
-static void prv_print_effects(void) {
-    const app_display_layout_t* layout = app_display_profile()->layout;
     const app_ui_effect_settings_t* effects = app_settings_effects();
+    app_display_status_t display;
+    const char* mode = app_settings_schedule()->options[UI_AMBIENT_DISPLAY] != 0U ? "auto" : "manual";
+    const uint8_t tubes = layout != NULL ? layout->digit_count : 0U;
+    const bool ready = app_display_get_status(&display);
 
-    WSH_SHELL_PRINT(
-        "Effects      : Digits %s | Seconds %s%s\033[K\n"
-        "Indicators   : Points %s | Dots %s | Exercise %s\033[K",
+    if (ready) {
+        prv_cell(
+            2U,
+            DASH_RIGHT,
+            DASH_OUTPUT,
+            " DISPLAY     %u tubes   %-6s  %7s",
+            (unsigned)tubes,
+            mode,
+            display.running ? "running" : "stopped"
+        );
+        prv_cell(
+            3U,
+            DASH_RIGHT,
+            "",
+            " Set   %3u.%u %%       Effective %3u.%u %%",
+            (unsigned)(display.brightness_pm / 10U),
+            (unsigned)(display.brightness_pm % 10U),
+            (unsigned)(display.effective_brightness_pm / 10U),
+            (unsigned)(display.effective_brightness_pm % 10U)
+        );
+        prv_cell(
+            4U,
+            DASH_RIGHT,
+            "",
+            " Scan %3u Hz         Blanking %5u us",
+            (unsigned)display.refresh_rate_hz,
+            (unsigned)display.blanking_time_us
+        );
+    } else {
+        prv_cell(2U, DASH_RIGHT, DASH_FAULT, " DISPLAY                   unavailable");
+        prv_cell(3U, DASH_RIGHT, "", " %s", nixie_status_name(app_display_last_issue().status));
+        prv_cell(4U, DASH_RIGHT, "", " Scan    n/a            Blanking   n/a");
+    }
+    prv_cell(
+        5U,
+        DASH_RIGHT,
+        "",
+        " Digits %-10s  %-7s %10s",
         app_ui_effect_names[effects->effect],
-        app_ui_effect_names[effects->seconds],
-        layout != NULL && layout->digit_count == 6U ? "" : " (inactive)",
+        tubes == 6U ? "Seconds" : "SS(off)",
+        app_ui_effect_names[effects->seconds]
+    );
+    prv_cell(
+        6U,
+        DASH_RIGHT,
+        "",
+        " Points %-8s         Dots %8s",
         app_ui_points_names[effects->points],
-        app_ui_dot_names[effects->dots],
-        app_ui_exercise_names[effects->exercise]
+        app_ui_dot_names[effects->dots]
+    );
+    prv_cell(
+        7U,
+        DASH_RIGHT,
+        "",
+        " Exercise %-6s        Separators %3s",
+        app_ui_exercise_names[effects->exercise],
+        ready ? prv_on_off(display.separators_on) : "n/a"
     );
 }
 
-/** \brief           Show the configured LED effect and global level before pixel masks */
+/** \brief           Show the backlight settings and the driver's cumulative failure count */
 static void prv_print_light(void) {
     app_light_status_t light;
+    const uint32_t errors = bsp_ws2812_error_count();
+    const char* mode = app_settings_schedule()->options[UI_AMBIENT_LIGHT] != 0U ? "auto" : "manual";
 
-    if (!app_light_get_status(&light)) {
-        WSH_SHELL_PRINT("WS2812       : n/a\033[K\nColors       : n/a\033[K");
-        return;
+    if (app_light_get_status(&light)) {
+        prv_cell(8U, DASH_RIGHT, DASH_OUTPUT, " LIGHT / WS2812      %2u LEDs    %6s", (unsigned)light.led_count, mode);
+        prv_cell(
+            9U,
+            DASH_RIGHT,
+            "",
+            " Set   %3u/255       Effective %3u/255",
+            (unsigned)light.brightness,
+            (unsigned)light.effective_brightness
+        );
+        prv_cell(
+            10U,
+            DASH_RIGHT,
+            "",
+            " Effect %-7s          Speed %3u/255",
+            ledfx_effect_names[light.effect],
+            (unsigned)light.speed
+        );
+        prv_cell(
+            11U,
+            DASH_RIGHT,
+            "",
+            " Main #%02X%02X%02X              Alt #%02X%02X%02X",
+            (unsigned)light.primary.r,
+            (unsigned)light.primary.g,
+            (unsigned)light.primary.b,
+            (unsigned)light.secondary.r,
+            (unsigned)light.secondary.g,
+            (unsigned)light.secondary.b
+        );
+    } else {
+        prv_cell(8U, DASH_RIGHT, DASH_FAULT, " LIGHT / WS2812            unavailable");
+        prv_cell(9U, DASH_RIGHT, "", " Set       n/a           Effective n/a");
+        prv_cell(10U, DASH_RIGHT, "", " Effect    n/a               Speed n/a");
+        prv_cell(11U, DASH_RIGHT, "", " Main      n/a                 Alt n/a");
     }
-    WSH_SHELL_PRINT(
-        "WS2812       : Set %u/255 | Effective %u/255 | %s | %u LEDs\033[K\n"
-        "Colors       : 0x%02X%02X%02X / 0x%02X%02X%02X | %s | Speed %u/255\033[K",
-        (unsigned)light.brightness,
-        (unsigned)light.effective_brightness,
-        app_settings_schedule()->options[UI_AMBIENT_LIGHT] != 0U ? "auto" : "manual",
-        (unsigned)light.led_count,
-        (unsigned)light.primary.r,
-        (unsigned)light.primary.g,
-        (unsigned)light.primary.b,
-        (unsigned)light.secondary.r,
-        (unsigned)light.secondary.g,
-        (unsigned)light.secondary.b,
-        ledfx_effect_names[light.effect],
-        (unsigned)light.speed
+    prv_cell(
+        12U,
+        DASH_RIGHT,
+        errors > 0U ? DASH_FAULT : "",
+        " WS2812 errors              %10lu",
+        (unsigned long)errors
     );
 }
 
@@ -298,20 +469,21 @@ static const char* prv_bsp_fault_name(uint8_t fault) {
     }
 }
 
-/** \brief           Derive the ADC rate between successful snapshots, including acquisition delays */
+/** \brief           Calculate ADC rate between snapshots without disturbing the HV controller */
 static void prv_print_hv(void) {
     app_hv_status_t status;
     const uint32_t now = bsp_time_ms();
     const uint32_t elapsed_ms = now - previous_ms;
     uint32_t samples;
+    bool fault;
     char rate[16] = "n/a";
 
     if (!app_hv_get_status(&status)) {
         have_samples = false;
-        WSH_SHELL_PRINT(
-            "HV           : n/a\033[K\nPWM          : n/a\033[K\n"
-            "Feedback     : n/a\033[K\nFaults       : n/a\033[K"
-        );
+        prv_cell(13U, DASH_RIGHT, DASH_FAULT, " HV / DC-DC                unavailable");
+        for (uint8_t row = 14U; row <= 19U; ++row) {
+            prv_cell(row, DASH_RIGHT, "", " ");
+        }
         return;
     }
     samples = status.samples - previous_samples;
@@ -321,29 +493,65 @@ static void prv_print_hv(void) {
     previous_samples = status.samples;
     previous_ms = now;
     have_samples = true;
+    fault = status.state == APP_HV_FAULT || status.fault != APP_HV_FAULT_NONE || status.bsp_fault != BSP_HV_FAULT_NONE;
 
-    WSH_SHELL_PRINT(
-        "HV           : %s | Target %u V | Request/retry %s\033[K\n"
-        "PWM          : %lu Hz | Ready %s | Duty %u.%u %% | Limit %u.%u %%\033[K\n",
-        prv_state_name(status.state),
+    prv_cell(
+        13U,
+        DASH_RIGHT,
+        fault ? DASH_FAULT : DASH_POWER,
+        " HV / DC-DC                   %8s",
+        prv_state_name(status.state)
+    );
+    prv_cell(
+        14U,
+        DASH_RIGHT,
+        "",
+        " Target %3u V        Request/retry %3s",
         (unsigned)status.target_v,
-        prv_on_off(status.requested_enabled),
-        (unsigned long)status.pwm_frequency_hz,
-        status.pwm_available ? "yes" : "no",
+        prv_on_off(status.requested_enabled)
+    );
+    prv_cell(
+        15U,
+        DASH_RIGHT,
+        "",
+        " Out %3lu.%03lu V      Filtered %3lu.%03lu V",
+        (unsigned long)(status.voltage_mv / 1000U),
+        (unsigned long)(status.voltage_mv % 1000U),
+        (unsigned long)(status.filtered_mv / 1000U),
+        (unsigned long)(status.filtered_mv % 1000U)
+    );
+    prv_cell(
+        16U,
+        DASH_RIGHT,
+        "",
+        " Duty %3u.%u %%            Limit %3u.%u %%",
         (unsigned)(status.duty_permille / 10U),
         (unsigned)(status.duty_permille % 10U),
         (unsigned)(status.duty_limit_permille / 10U),
         (unsigned)(status.duty_limit_permille % 10U)
     );
-    WSH_SHELL_PRINT(
-        "Feedback     : %lu.%03lu V | Filtered %lu.%03lu V | ADC %u | %s\033[K\n"
-        "Faults       : HV %s | BSP %s\033[K",
-        (unsigned long)(status.voltage_mv / 1000U),
-        (unsigned long)(status.voltage_mv % 1000U),
-        (unsigned long)(status.filtered_mv / 1000U),
-        (unsigned long)(status.filtered_mv % 1000U),
+    prv_cell(
+        17U,
+        DASH_RIGHT,
+        "",
+        " PWM  %5lu Hz               Ready %3s",
+        (unsigned long)status.pwm_frequency_hz,
+        status.pwm_available ? "yes" : "no"
+    );
+    prv_cell(
+        18U,
+        DASH_RIGHT,
+        "",
+        " ADC %4u %8s  Samples %10lu",
         (unsigned)status.adc_raw,
         rate,
+        (unsigned long)status.samples
+    );
+    prv_cell(
+        19U,
+        DASH_RIGHT,
+        fault ? WSH_SHELL_COLOR_RED : "",
+        " HV  %-13s    BSP %12s",
         prv_fault_name(status.fault),
         prv_bsp_fault_name(status.bsp_fault)
     );
@@ -355,73 +563,93 @@ static void prv_print_sound(void) {
     bsp_buzzer_status_t buzzer;
 
     if (app_sound_get_settings(&sound)) {
-        WSH_SHELL_PRINT("Sound        : %s %u %%", prv_on_off(sound.enabled), (unsigned)sound.volume_percent);
+        prv_cell(
+            17U,
+            DASH_LEFT,
+            DASH_CLOCK,
+            " SOUND / BUZZER     %-3s      Set %3u %%",
+            prv_on_off(sound.enabled),
+            (unsigned)sound.volume_percent
+        );
     } else {
-        WSH_SHELL_PRINT("Sound        : n/a");
+        prv_cell(17U, DASH_LEFT, DASH_CLOCK, " SOUND / BUZZER                    n/a");
     }
     if (bsp_buzzer_get_status(&buzzer)) {
-        WSH_SHELL_PRINT(
-            " | Buzzer %s | %lu Hz | Volume %u %%\033[K",
+        prv_cell(
+            18U,
+            DASH_LEFT,
+            "",
+            " Output %-3s    %5lu Hz   Volume %3u %%",
             prv_on_off(buzzer.enabled),
             (unsigned long)buzzer.frequency_hz,
             (unsigned)buzzer.volume_percent
         );
     } else {
-        WSH_SHELL_PRINT(" | Buzzer n/a\033[K");
+        prv_cell(18U, DASH_LEFT, "", " Output unavailable");
     }
 }
 
-/**
- * \brief           Label a key using debounced state and the actual long-press event
- * \param[in]       key: Entry from the same foreground snapshot
- * \return          Current logical state
- */
-static const char* prv_key_state(const app_input_key_status_t* key) {
-    if (key->held) {
-        return "held";
-    }
-    return key->pressed ? "down" : "up";
-}
-
-/** \brief           Show logical keys, press counters and physical levels in UI order */
+/** \brief           Keep each key's raw level, debounced state and count on the same row */
 static void prv_print_keys(void) {
+    static const char* const names[APP_UI_KEY_COUNT] = {
+        [APP_UI_KEY_LEFT] = "LEFT",
+        [APP_UI_KEY_RIGHT] = "RIGHT",
+        [APP_UI_KEY_OK] = "OK",
+        [APP_UI_KEY_FN] = "FN",
+    };
     app_input_key_status_t keys[APP_UI_KEY_COUNT];
 
     app_input_get_status(keys);
-    WSH_SHELL_PRINT(
-        "Keys         : LEFT %s | RIGHT %s | OK %s | FN %s | Raw %u%u%u%u\033[K\n"
-        "Presses      : L %lu | R %lu | OK %lu | FN %lu\033[K",
-        prv_key_state(&keys[APP_UI_KEY_LEFT]),
-        prv_key_state(&keys[APP_UI_KEY_RIGHT]),
-        prv_key_state(&keys[APP_UI_KEY_OK]),
-        prv_key_state(&keys[APP_UI_KEY_FN]),
-        (unsigned)keys[APP_UI_KEY_LEFT].raw,
-        (unsigned)keys[APP_UI_KEY_RIGHT].raw,
-        (unsigned)keys[APP_UI_KEY_OK].raw,
-        (unsigned)keys[APP_UI_KEY_FN].raw,
-        (unsigned long)keys[APP_UI_KEY_LEFT].presses,
-        (unsigned long)keys[APP_UI_KEY_RIGHT].presses,
-        (unsigned long)keys[APP_UI_KEY_OK].presses,
-        (unsigned long)keys[APP_UI_KEY_FN].presses
-    );
+    prv_cell(19U, DASH_LEFT, DASH_IO, " KEYS      State     Raw       Presses");
+    for (uint8_t idx = 0U; idx < APP_UI_KEY_COUNT; ++idx) {
+        const app_input_key_status_t* key = &keys[idx];
+        const char* style = "";
+        const char* state = "up";
+
+        if (key->held) {
+            style = DASH_POWER;
+            state = "held";
+        } else if (key->pressed) {
+            style = DASH_SENSOR;
+            state = "down";
+        }
+        prv_cell(
+            (uint8_t)(20U + idx),
+            DASH_LEFT,
+            style,
+            " %-5s     %-4s       %u     %10lu",
+            names[idx],
+            state,
+            (unsigned)key->raw,
+            (unsigned long)key->presses
+        );
+    }
 }
 
-/** \brief           Report transport diagnostics without consuming input */
-static void prv_print_io(void) {
+/** \brief           Report receive losses without consuming input */
+static void prv_print_uart(void) {
     const bsp_uart_rx_stats_t stats = bsp_uart_rx_stats();
-    ui2c_t* bus = bsp_i2c_bus();
-    const char* state = "n/a";
 
-    if (ui2c_capabilities(bus) != 0U) {
-        state = ui2c_busy(bus) ? "busy" : "idle";
-    }
-    WSH_SHELL_PRINT(
-        "I/O          : I2C %s | LED errors %lu\033[K\n"
-        "UART RX      : Overflows %lu | UART %lu | DMA %lu\033[K",
-        state,
-        (unsigned long)bsp_ws2812_error_count(),
-        (unsigned long)stats.overflows,
-        (unsigned long)stats.uart_errors,
+    prv_cell(20U, DASH_RIGHT, DASH_IO, " UART RX                    since boot");
+    prv_cell(
+        21U,
+        DASH_RIGHT,
+        stats.overflows > 0U ? DASH_FAULT : "",
+        " Overflows                  %10lu",
+        (unsigned long)stats.overflows
+    );
+    prv_cell(
+        22U,
+        DASH_RIGHT,
+        stats.uart_errors > 0U ? DASH_FAULT : "",
+        " UART errors                %10lu",
+        (unsigned long)stats.uart_errors
+    );
+    prv_cell(
+        23U,
+        DASH_RIGHT,
+        stats.dma_errors > 0U ? DASH_FAULT : "",
+        " DMA errors                 %10lu",
         (unsigned long)stats.dma_errors
     );
 }
@@ -432,25 +660,20 @@ static void prv_print_io(void) {
  * \return          Continue the same frame or wait for the next sample
  */
 static app_cli_watch_result_t prv_watch_update(uint32_t elapsed_ms) {
-    static const struct {
-        uint8_t row;         /*!< First terminal row, starting at one. */
-        void (*print)(void); /*!< Render this group without a trailing line break. */
-    } sections[] = {
-        {7U, prv_print_sensors}, /* Consume the completed BME280 request before its cache expires. */
-        {1U, prv_print_clock},
-        {4U, prv_print_schedule},
-        {9U, prv_print_display},
-        {11U, prv_print_effects},
-        {13U, prv_print_light},
-        {15U, prv_print_hv},
-        {19U, prv_print_sound},
-        {20U, prv_print_keys},
-        {22U, prv_print_io},
+    static void (*const sections[])(void) = {
+        prv_print_clock,
+        prv_print_schedule,
+        prv_print_sensors,
+        prv_print_sound,
+        prv_print_keys,
+        prv_print_display,
+        prv_print_light,
+        prv_print_hv,
+        prv_print_uart,
     };
 
     (void)elapsed_ms;
-    WSH_SHELL_PRINT("\033[%u;1H", (unsigned)sections[section].row);
-    sections[section].print();
+    sections[section]();
     if (++section < WSH_SHELL_ARR_LEN(sections)) {
         return APP_CLI_WATCH_MORE;
     }
@@ -462,12 +685,13 @@ static app_cli_watch_result_t prv_watch_update(uint32_t elapsed_ms) {
 void app_cli_info_watch(void) {
     static const app_cli_watch_t dashboard = {
         .name = "info",
-        .pending = app_bme280_request,
+        .interval_ms = DASH_INTERVAL_MS,
         .update = prv_watch_update,
         .rows = 23U,
     };
 
     section = 0U;
     have_samples = false;
+    environment_visible = false;
     app_cli_watch_start(&dashboard);
 }
