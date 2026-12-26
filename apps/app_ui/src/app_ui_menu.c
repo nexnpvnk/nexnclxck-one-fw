@@ -51,12 +51,13 @@ typedef enum {
     MENU_LIGHT,
     MENU_TIME,
     MENU_DATE,
-    MENU_SERVICE,
+    MENU_AMBIENT,
     MENU_SOUND,
     MENU_AUTO,
     MENU_NIGHT,
-    MENU_TIMER, /*!< Countdown editor or current countdown. */
-    MENU_ALARM, /*!< Daily alarm. */
+    MENU_TIMER,   /*!< Countdown editor or current countdown. */
+    MENU_ALARM,   /*!< Daily alarm. */
+    MENU_SERVICE, /*!< Hidden group 99, outside normal navigation. */
     MENU_GROUP_COUNT,
 } menu_group_t;
 
@@ -95,6 +96,8 @@ typedef enum {
     SETTING_NIGHT_DISPLAY,
     SETTING_NIGHT_LIGHT,
     SETTING_NIGHT_AUTO,
+    SETTING_AMBIENT_DISPLAY,
+    SETTING_AMBIENT_LIGHT,
     SETTING_TIMER,         /*!< Countdown in minutes and seconds. */
     SETTING_ALARM_ENABLED, /*!< Daily alarm switch. */
     SETTING_ALARM_TIME,    /*!< Local alarm time. */
@@ -124,6 +127,7 @@ typedef struct {
 } setting_range_t;
 
 _Static_assert(SETTING_NIGHT_ENABLED - SETTING_AUTO_TIME == SCREEN_COUNT, "One duration per screen");
+_Static_assert(SETTING_AMBIENT_DISPLAY - SETTING_AUTO_TIME == UI_AMBIENT_DISPLAY, "Ambient options must align");
 _Static_assert(SETTING_TIMER - SETTING_AUTO_TIME == UI_OPTION_COUNT, "Menu and stored options must match");
 _Static_assert(LEDFX_EFFECT_COUNT <= NIXIE_DIGIT_COUNT, "Each lighting preview code must fit one tube");
 
@@ -133,12 +137,13 @@ static const struct {
 } menu_items[MENU_GROUP_COUNT] = {
     [MENU_DISPLAY] = {SETTING_DISPLAY_BRIGHTNESS, SETTING_DISPLAY_SECONDS - SETTING_DISPLAY_BRIGHTNESS + 1U},
     [MENU_LIGHT] = {SETTING_LIGHT_BRIGHTNESS, SETTING_LIGHT_SECONDARY_BLUE - SETTING_LIGHT_BRIGHTNESS + 1U},
-    [MENU_SERVICE] = {SETTING_VOLTAGE, SETTING_DISPLAY_BLANKING - SETTING_VOLTAGE + 1U},
+    [MENU_AMBIENT] = {SETTING_AMBIENT_DISPLAY, 2U},
     [MENU_SOUND] = {SETTING_SOUND_ENABLED, SETTING_CHIME - SETTING_SOUND_ENABLED + 1U},
     [MENU_AUTO] = {SETTING_AUTO_TIME, SCREEN_COUNT},
-    [MENU_NIGHT] = {SETTING_NIGHT_ENABLED, SETTING_TIMER - SETTING_NIGHT_ENABLED},
+    [MENU_NIGHT] = {SETTING_NIGHT_ENABLED, SETTING_AMBIENT_DISPLAY - SETTING_NIGHT_ENABLED},
     [MENU_TIMER] = {SETTING_TIMER, 0U},
     [MENU_ALARM] = {SETTING_ALARM_ENABLED, 2U},
+    [MENU_SERVICE] = {SETTING_VOLTAGE, SETTING_DISPLAY_BLANKING - SETTING_VOLTAGE + 1U},
 };
 
 static const ledfx_rgb_t light_palette[] = {
@@ -196,6 +201,8 @@ static const setting_range_t setting_ranges[SETTING_COUNT] = {
     [SETTING_NIGHT_DISPLAY] = {0U, NIXIE_BRIGHTNESS_MAX, 3U, EDIT_LEVEL},
     [SETTING_NIGHT_LIGHT] = {0U, UINT8_MAX, 3U, EDIT_LEVEL},
     [SETTING_NIGHT_AUTO] = {0U, 1U, 0U, EDIT_SWITCH},
+    [SETTING_AMBIENT_DISPLAY] = {0U, 1U, 0U, EDIT_SWITCH},
+    [SETTING_AMBIENT_LIGHT] = {0U, 1U, 0U, EDIT_SWITCH},
     [SETTING_CHIME] = {0U, 1U, 0U, EDIT_SWITCH},
     [SETTING_TIMER] = {0U, 99U, 2U, EDIT_PAIRS},
     [SETTING_ALARM_ENABLED] = {0U, 1U, 0U, EDIT_SWITCH},
@@ -464,7 +471,7 @@ static nixie_status_t prv_menu_access(bool write) {
     }
     if (id == SETTING_ALARM_TIME) {
         option = &schedule->alerts.hhmm;
-    } else if (id >= SETTING_AUTO_TIME && id <= SETTING_NIGHT_AUTO) {
+    } else if (id >= SETTING_AUTO_TIME && id < SETTING_TIMER) {
         option = &schedule->options[id - SETTING_AUTO_TIME];
     }
     if (option != NULL) {
@@ -630,9 +637,7 @@ static void prv_menu_step(int8_t direction, uint32_t now) {
         return;
     }
     if (menu.level == MENU_GROUPS) {
-        do {
-            menu.group = (menu_group_t)prv_step_choice(menu.group, 0U, MENU_GROUP_COUNT - 1U, direction);
-        } while (menu.group == MENU_SERVICE);
+        menu.group = (menu_group_t)prv_step_choice(menu.group, 0U, MENU_SERVICE - 1U, direction);
         menu.focus_ms = now;
         return;
     }

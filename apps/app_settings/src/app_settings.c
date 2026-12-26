@@ -18,7 +18,7 @@
 #include <string.h>
 
 /* Change the tag whenever the on-flash layout or meaning of a field changes. */
-#define SETTINGS_FORMAT 0x5301U
+#define SETTINGS_FORMAT 0x5302U
 #define SAVE_RETRY_MS   1000U
 
 _Static_assert((unsigned)APP_CFG_DISPLAY_EFFECT < APP_UI_EFFECT_COUNT, "Unknown factory digit transition");
@@ -45,7 +45,11 @@ typedef struct {
     uint8_t brightness;
 } preferences_t;
 
-_Static_assert(sizeof(preferences_t) == 54U, "Settings must have a fixed layout without padding");
+_Static_assert(sizeof(preferences_t) == 58U, "Settings must have a fixed layout without padding");
+_Static_assert(
+    APP_CFG_AMBIENT_DISPLAY_ENABLED <= 1U && APP_CFG_AMBIENT_LIGHT_ENABLED <= 1U,
+    "Automatic brightness switches must be 0 or 1"
+);
 _Static_assert(
     APP_CFG_AUTO_TIME_S <= 9999U &&
         APP_CFG_AUTO_DATE_S <= 99U &&
@@ -85,6 +89,8 @@ static preferences_t preferences = {
             [UI_NIGHT_DISPLAY] = APP_CFG_NIGHT_DISPLAY_PM,
             [UI_NIGHT_LIGHT] = APP_CFG_NIGHT_LIGHT_BRIGHTNESS,
             [UI_NIGHT_AUTO] = APP_CFG_NIGHT_AUTO_ENABLED,
+            [UI_AMBIENT_DISPLAY] = APP_CFG_AMBIENT_DISPLAY_ENABLED,
+            [UI_AMBIENT_LIGHT] = APP_CFG_AMBIENT_LIGHT_ENABLED,
         },
     .brightness_pm = APP_CFG_DISPLAY_BRIGHTNESS_PM,
     .schedule.alerts = {.hhmm = APP_CFG_ALARM_HHMM, .enabled = APP_CFG_ALARM_ENABLED, .chime = APP_CFG_CHIME_ENABLED},
@@ -165,6 +171,12 @@ void app_settings_init(void) {
     }
     if (!prv_effects_valid(&saved.effects)) {
         saved.effects = preferences.effects;
+    }
+    if (saved.schedule.options[UI_AMBIENT_DISPLAY] > 1U) {
+        saved.schedule.options[UI_AMBIENT_DISPLAY] = APP_CFG_AMBIENT_DISPLAY_ENABLED;
+    }
+    if (saved.schedule.options[UI_AMBIENT_LIGHT] > 1U) {
+        saved.schedule.options[UI_AMBIENT_LIGHT] = APP_CFG_AMBIENT_LIGHT_ENABLED;
     }
     /* The regulator still holds the factory target if the saved voltage is rejected. */
     (void)app_hv_set_voltage(saved.hv_target_v);

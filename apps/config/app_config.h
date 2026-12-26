@@ -17,6 +17,10 @@
 #define APP_CFG_DISPLAY_POINTS            APP_UI_POINTS_RTC
 #define APP_CFG_EXERCISE_MODE             APP_UI_EXERCISE_ALL
 
+/* Automatic brightness. Independent switches for tubes and WS2812. */
+#define APP_CFG_AMBIENT_DISPLAY_ENABLED   0U
+#define APP_CFG_AMBIENT_LIGHT_ENABLED     0U
+
 /* Automatic screens. Zero disables the cycle for time or skips an individual screen. */
 #define APP_CFG_AUTO_TIME_S               120U
 #define APP_CFG_AUTO_DATE_S               3U
@@ -53,6 +57,11 @@
 #define APP_CFG_HV_TARGET_V               180U
 
 /* Startup and behavior parameters below are never stored in Flash. */
+/* GL5528 divider scale. Full white WS2812 can contribute about 150 permille in the dark. */
+#define APP_CFG_AMBIENT_DARK_PM           180U
+#define APP_CFG_AMBIENT_BRIGHT_PM         900U
+#define APP_CFG_AMBIENT_MIN_PM            50U
+
 #define APP_CFG_BME280_SAMPLE_INTERVAL_MS 250U
 #define APP_CFG_BME280_PREFETCH_MS        250U
 #define APP_CFG_BME280_REQUEST_TIMEOUT_MS 250U

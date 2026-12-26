@@ -9,6 +9,7 @@
 #include "app_light.h"
 #include "app_sound.h"
 #include "app_ui_effects.h"
+#include "bsp_ldr.h"
 #include "bsp_time.h"
 
 #include <stddef.h>
@@ -16,6 +17,20 @@
 
 #define APP_UI_SECONDS_PER_MINUTE 60U
 #define APP_UI_CATHODE_POLL_MS    10U
+#define AMBIENT_POLL_MS           100U
+#define AMBIENT_HOLD_MS           1000U
+#define AMBIENT_DEADBAND_PM       15U
+#define AMBIENT_STEP_PM           10U
+
+_Static_assert(
+    APP_CFG_AMBIENT_DARK_PM < APP_CFG_AMBIENT_BRIGHT_PM && APP_CFG_AMBIENT_BRIGHT_PM <= 1000U,
+    "Ambient endpoints must be ordered within the divider scale"
+);
+_Static_assert(
+    APP_CFG_AMBIENT_MIN_PM >= 10U && APP_CFG_AMBIENT_MIN_PM <= NIXIE_BRIGHTNESS_MAX,
+    "Automatic brightness must leave at least one percent for the display"
+);
+
 _Static_assert(
     APP_CFG_EXERCISE_STEP_MS >= APP_UI_CATHODE_POLL_MS && APP_CFG_EXERCISE_INTERVAL_MS > 0U,
     "Cathode exercise needs a positive interval and at least one poll per step"
@@ -28,6 +43,7 @@ static bool alert_visible;
 static bool night;
 static bool waking;
 static uint32_t wake_ms;
+static uint16_t display_limit_pm;
 
 static enum {
     FN_IDLE,
@@ -137,11 +153,109 @@ static nixie_status_t prv_validate_layout(
 }
 
 /**
- * \brief           Apply the scheduled brightness limits and temporary wake
+ * \brief           Convert the GL5528 divider scale to a brightness ceiling
+ * \param[in]       light: Relative illumination in permille
+ * \return          Limit in permille, saturated at the two calibration points
+ */
+static uint16_t prv_ambient_target(uint16_t light) {
+    const uint32_t span = APP_CFG_AMBIENT_BRIGHT_PM - APP_CFG_AMBIENT_DARK_PM;
+    const uint32_t range = NIXIE_BRIGHTNESS_MAX - APP_CFG_AMBIENT_MIN_PM;
+    uint32_t offset;
+
+    if (light <= APP_CFG_AMBIENT_DARK_PM) {
+        return APP_CFG_AMBIENT_MIN_PM;
+    }
+    if (light >= APP_CFG_AMBIENT_BRIGHT_PM) {
+        return NIXIE_BRIGHTNESS_MAX;
+    }
+    offset = light - APP_CFG_AMBIENT_DARK_PM;
+    return (uint16_t)(APP_CFG_AMBIENT_MIN_PM + (offset * range + span / 2U) / span);
+}
+
+/**
+ * \brief           Track averaged light independently of the current view
+ * \param[in]       now: Monotonic time in milliseconds
+ * \return          Smoothed limit in permille, independent of user and night settings
+ */
+static uint16_t prv_ambient_limit(uint32_t now) {
+    static uint32_t last_poll;
+    static uint32_t last_valid;
+    static uint32_t last_step;
+    static uint16_t target = APP_CFG_AMBIENT_MIN_PM;
+    static uint16_t level = APP_CFG_AMBIENT_MIN_PM;
+
+    if (now - last_poll >= AMBIENT_POLL_MS) {
+        bsp_ldr_reading_t reading;
+
+        last_poll = now;
+        if (!bsp_ldr_get(&reading)) {
+            /* A Flash write discards the current LDR window. Hold through short gaps. */
+            target = now - last_valid < AMBIENT_HOLD_MS ? level : NIXIE_BRIGHTNESS_MAX;
+        } else {
+            uint16_t next = prv_ambient_target(reading.light_permille);
+
+            last_valid = now;
+            if (next == APP_CFG_AMBIENT_MIN_PM ||
+                next == NIXIE_BRIGHTNESS_MAX ||
+                next >= target + AMBIENT_DEADBAND_PM ||
+                target >= next + AMBIENT_DEADBAND_PM) {
+                target = next;
+            }
+        }
+    }
+
+    /* Exercise polls twice as often as the clock. Keep the same ramp in both views. */
+    if (now - last_step >= APP_UI_POLL_MS) {
+        last_step = now;
+        if (level + AMBIENT_STEP_PM < target) {
+            level += AMBIENT_STEP_PM;
+        } else if (target + AMBIENT_STEP_PM < level) {
+            level -= AMBIENT_STEP_PM;
+        } else {
+            level = target;
+        }
+    }
+    return level;
+}
+
+/**
+ * \brief           Combine automatic and night ceilings without changing the saved day levels
+ * \param[in]       now: Monotonic time in milliseconds
+ */
+static void prv_apply_brightness(uint32_t now) {
+    const uint16_t* options = app_settings_schedule()->options;
+    uint8_t light_limit = UINT8_MAX;
+
+    display_limit_pm = NIXIE_BRIGHTNESS_MAX;
+    if (options[UI_AMBIENT_DISPLAY] || options[UI_AMBIENT_LIGHT]) {
+        uint16_t ambient = prv_ambient_limit(now);
+
+        /* Keep tracking the sensor while the menu and temporary wake use daytime output. */
+        if (!waking && !app_ui_menu_active()) {
+            if (options[UI_AMBIENT_DISPLAY]) {
+                display_limit_pm = ambient;
+            }
+            if (options[UI_AMBIENT_LIGHT]) {
+                light_limit = (uint8_t)(((uint32_t)ambient * UINT8_MAX + 500U) / 1000U);
+            }
+        }
+    }
+    if (night && !waking) {
+        if (options[UI_NIGHT_DISPLAY] < display_limit_pm) {
+            display_limit_pm = options[UI_NIGHT_DISPLAY];
+        }
+        if (options[UI_NIGHT_LIGHT] < light_limit) {
+            light_limit = (uint8_t)options[UI_NIGHT_LIGHT];
+        }
+    }
+    app_light_set_limit(light_limit);
+}
+
+/**
+ * \brief           Apply the ambient and scheduled brightness limits and temporary wake
  * \param[in]       now: Monotonic time in milliseconds
  */
 static void prv_schedule(uint32_t now) {
-    const uint16_t* options = app_settings_schedule()->options;
     bool was_dim = night && !waking;
 
     night = app_alarm_status()->night;
@@ -159,7 +273,7 @@ static void prv_schedule(uint32_t now) {
         prv_defer_cathode_exercise(now);
         app_ui_effect_reset();
     }
-    app_light_set_limit(night && !waking ? (uint8_t)options[UI_NIGHT_LIGHT] : UINT8_MAX);
+    prv_apply_brightness(now);
 }
 
 nixie_status_t app_ui_init(nixie_issue_t* issue) {
@@ -295,7 +409,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
             wake_ms = now;
             if (!waking) {
                 waking = true;
-                app_light_set_limit(UINT8_MAX);
+                prv_apply_brightness(now);
                 if (!timer_visible) {
                     app_ui_resume_time(now);
                 }
@@ -712,7 +826,10 @@ static bool prv_run_cathode_exercise(uint32_t now) {
         return false;
     }
 
-    frame = (app_display_frame_t){.element_count = board->element_count};
+    frame = (app_display_frame_t){
+        .element_count = board->element_count,
+        .dimming_pm = NIXIE_BRIGHTNESS_MAX - display_limit_pm,
+    };
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
     prv_exercise_frame(&frame, mode, step, symbols);
     result = app_ui_publish(&frame);
@@ -750,7 +867,7 @@ static void prv_show_countdown_or_alert(uint32_t now, bool can_render) {
     const app_alarm_status_t* alarm = app_alarm_status();
     uint16_t seconds = (alarm->remaining_ms + 999U) / 1000U;
     uint16_t value = alarm->ringing ? alarm->value : (seconds / 60U) * 100U + seconds % 60U;
-    uint16_t limit = night && !waking ? app_settings_schedule()->options[UI_NIGHT_DISPLAY] : NIXIE_BRIGHTNESS_MAX;
+    uint16_t limit = display_limit_pm;
 
     if (!can_render) {
         return;
@@ -860,8 +977,10 @@ static void prv_update_view(uint32_t now, bool can_render) {
     app_clock_datetime_t datetime;
     app_bme280_readings_t readings;
     const ledfx_rgb_t* indicator = NULL;
-    const uint16_t* options = app_settings_schedule()->options;
-    app_display_frame_t frame = {.element_count = board->element_count};
+    app_display_frame_t frame = {
+        .element_count = board->element_count,
+        .dimming_pm = NIXIE_BRIGHTNESS_MAX - display_limit_pm,
+    };
     bool time_valid = false;
     bool date_valid;
     bool formatted = true;
@@ -948,7 +1067,6 @@ static void prv_update_view(uint32_t now, bool can_render) {
         indicator = &sensor_colors[screen - SCREEN_TEMPERATURE];
     }
     if (night && !waking) {
-        frame.dimming_pm = NIXIE_BRIGHTNESS_MAX - options[UI_NIGHT_DISPLAY];
         frame.blink_elements = 0U;
         if (screen == SCREEN_TIME) {
             frame.dot_elements = 0U;

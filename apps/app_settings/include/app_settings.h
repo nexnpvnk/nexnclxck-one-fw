@@ -83,6 +83,8 @@ enum {
     UI_NIGHT_DISPLAY,
     UI_NIGHT_LIGHT,
     UI_NIGHT_AUTO,
+    UI_AMBIENT_DISPLAY,
+    UI_AMBIENT_LIGHT,
     UI_OPTION_COUNT,
 };
 
@@ -93,7 +95,7 @@ typedef struct {
 } app_alarm_settings_t;
 
 typedef struct {
-    uint16_t options[UI_OPTION_COUNT]; /*!< Screen durations and night limits. */
+    uint16_t options[UI_OPTION_COUNT]; /*!< Screen durations, night settings and automatic brightness. */
     app_alarm_settings_t alerts;       /*!< Daily alarm and hourly chime. */
 } app_schedule_t;
 
