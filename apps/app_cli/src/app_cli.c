@@ -5,20 +5,9 @@
 #include "app_cli.h"
 
 #include "app_cli_args.h"
-#include "app_cli_clock.h"
-#include "app_cli_display.h"
 #include "app_cli_info.h"
-#include "app_cli_ldr.h"
-#include "app_cli_light.h"
 #include "bsp_time.h"
-#include "bsp_uart.h"
 #include "wsh_shell.h"
-
-#if APP_CLI_DEVICE_COMMANDS
-#include "app_cli_bme280.h"
-#include "app_cli_buzzer.h"
-#include "app_cli_hv.h"
-#endif /* APP_CLI_DEVICE_COMMANDS */
 
 #define APP_CLI_WATCH_INTERVAL_MS 1000U
 
@@ -34,60 +23,7 @@ const WshShellOption_t app_cli_action_options[] = {
     {APP_CLI_OPT_END, WSH_SHELL_OPT_END()},
 };
 
-/**
- * \brief           Report receive losses detected by the console transport
- * \param[in]       cmd: Command descriptor
- * \param[in]       argc: Argument count
- * \param[in]       argv: Argument vector
- * \param[in]       ctx: Shell context
- * \return          Shell command result
- */
-static WSH_SHELL_RET_STATE_t prv_uart_handler(
-    const WshShellCmd_t* cmd,
-    WshShell_Size_t argc,
-    const WshShell_Char_t* argv[],
-    void* ctx
-) {
-    app_cli_args_result_t result = app_cli_collect_args(cmd, argc, argv, ctx, NULL, 0U);
-    bsp_uart_rx_stats_t stats;
-
-    if (result != APP_CLI_ARGS_READY) {
-        return result == APP_CLI_ARGS_HELP ? WSH_SHELL_RET_STATE_SUCCESS : WSH_SHELL_RET_STATE_ERR_PARAM;
-    }
-    stats = bsp_uart_rx_stats();
-    WSH_SHELL_PRINT_SYS(
-        "RX overflows : %lu\n"
-        "UART errors  : %lu\n"
-        "DMA errors   : %lu\n",
-        (unsigned long)stats.overflows,
-        (unsigned long)stats.uart_errors,
-        (unsigned long)stats.dma_errors
-    );
-    return WSH_SHELL_RET_STATE_SUCCESS;
-}
-
-static const WshShellCmd_t uart_cmd = {
-    .Groups = WSH_SHELL_CMD_GROUP_LOW_LEVEL,
-    .Name = "uart",
-    .Descr = "Show UART receive errors since boot",
-    .Options = app_cli_read_options,
-    .OptNum = WSH_SHELL_ARR_LEN(app_cli_read_options),
-    .Handler = prv_uart_handler,
-};
-
-static const WshShellCmd_t* app_cli_commands[] = {
-    &app_cli_info_cmd,
-    &app_cli_clock_cmd,
-#if APP_CLI_DEVICE_COMMANDS
-    &app_cli_bme280_cmd,
-    &app_cli_buzzer_cmd,
-    &app_cli_hv_cmd,
-#endif /* APP_CLI_DEVICE_COMMANDS */
-    &app_cli_display_cmd,
-    &app_cli_ldr_cmd,
-    &app_cli_light_cmd,
-    &uart_cmd,
-};
+static const WshShellCmd_t* app_cli_commands[] = {&app_cli_info_cmd};
 
 #if WSH_SHELL_AUTOCOMPLETE
 _Static_assert(
@@ -96,6 +32,11 @@ _Static_assert(
 );
 #endif /* WSH_SHELL_AUTOCOMPLETE */
 
+/**
+ * \brief           Register the application commands alongside the built-in shell commands
+ * \param[in]       shell: Initialized console
+ * \return          Whether the command list was attached
+ */
 bool app_cli_init(WshShell_t* shell) {
     return WshShellCmd_Attach(&shell->Commands, app_cli_commands, WSH_SHELL_ARR_LEN(app_cli_commands)) ==
            WSH_SHELL_RET_STATE_SUCCESS;
@@ -106,12 +47,14 @@ static struct {
     const app_cli_watch_t* once;
     uint32_t last_update_ms;
     bool waiting;
+    bool more; /* Resume a panel without reissuing its sensor request. */
 } watch;
 
 /** \brief           Stop periodic output and discard any outstanding single read */
 void app_cli_watch_cancel(void) {
     watch.source = NULL;
     watch.once = NULL;
+    watch.more = false;
 }
 
 /**
@@ -119,7 +62,11 @@ void app_cli_watch_cancel(void) {
  * \param[in]       source: Static descriptor for the requested output
  */
 void app_cli_watch_once(const app_cli_watch_t* source) {
-    if (source != NULL && source->pending != NULL && source->update != NULL && source->name != NULL) {
+    if (source != NULL &&
+        source->rows == 0U &&
+        source->pending != NULL &&
+        source->update != NULL &&
+        source->name != NULL) {
         watch.once = source;
     }
 }
@@ -136,10 +83,16 @@ void app_cli_watch_start(const app_cli_watch_t* source) {
         WSH_SHELL_PRINT_INFO("%s monitor replaced by %s\n", watch.source->name, source->name);
     }
     watch.source = source;
+    watch.more = false;
     watch.last_update_ms = bsp_time_ms();
     /* Synchronous sources already print the initial status in their handler. */
     watch.waiting = source->pending != NULL;
-    WSH_SHELL_PRINT_SYS("%s watch\n", source->name);
+    if (source->rows != 0U) {
+        /* The shell ends the command with CRLF before printing the prompt. */
+        WSH_SHELL_PRINT("\033[2J\033[%u;1H", (unsigned)source->rows);
+    } else {
+        WSH_SHELL_PRINT_SYS("%s watch\n", source->name);
+    }
 }
 
 /**
@@ -148,6 +101,7 @@ void app_cli_watch_start(const app_cli_watch_t* source) {
  */
 void app_cli_process(const WshShell_t* shell) {
     const app_cli_watch_t* source;
+    app_cli_watch_result_t result;
     const WshShellIO_CommandLine_t* command_line = &shell->CommandLine;
     uint32_t elapsed_ms = 0U;
 
@@ -161,6 +115,8 @@ void app_cli_process(const WshShell_t* shell) {
     if (watch.once != NULL && !watch.once->pending()) {
         source = watch.once;
         watch.once = NULL;
+    } else if (watch.more) {
+        source = watch.source;
     } else {
         uint32_t now = bsp_time_ms();
         uint32_t interval_ms;
@@ -183,8 +139,18 @@ void app_cli_process(const WshShell_t* shell) {
         }
     }
 
-    WSH_SHELL_PRINT("\r\033[2K");
-    switch (source->update(elapsed_ms)) {
+    /* Preserve the cursor for a fixed panel, or make room for a new line. */
+    WSH_SHELL_PRINT("%s", source->rows != 0U ? "\0337" : "\r\033[2K");
+    result = source->update(elapsed_ms);
+    if (source->rows != 0U) {
+        WSH_SHELL_PRINT("\0338");
+        watch.more = result == APP_CLI_WATCH_MORE;
+        if (watch.more || result == APP_CLI_WATCH_PRINTED) {
+            return;
+        }
+        WSH_SHELL_PRINT("\r\033[2K");
+    }
+    switch (result) {
         case APP_CLI_WATCH_PRINTED:
             break;
         case APP_CLI_WATCH_WAITING:
