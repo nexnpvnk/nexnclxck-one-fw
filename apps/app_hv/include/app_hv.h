@@ -41,7 +41,7 @@ typedef struct {
     bool requested_enabled;
 } app_hv_status_t;
 
-/* Successful initialization requests automatic startup at the default voltage. */
+/* Request automatic startup. Settings may replace the default target before the first process call. */
 bool app_hv_init(void);
 /* True once this enable cycle has qualified, including subsequent regulation transients. */
 bool app_hv_process(void);

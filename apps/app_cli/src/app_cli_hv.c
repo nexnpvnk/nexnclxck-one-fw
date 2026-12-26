@@ -3,6 +3,7 @@
 #include "app_cli.h"
 #include "app_cli_args.h"
 #include "app_hv.h"
+#include "app_settings.h"
 
 #include "bsp_hv.h"
 
@@ -203,9 +204,12 @@ static WSH_SHELL_RET_STATE_t prv_handler(
         WSH_SHELL_PRINT_ERR("HV frequency unchanged\n");
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    if (has_voltage && !app_hv_set_voltage((uint16_t)voltage_v)) {
-        WSH_SHELL_PRINT_ERR("HV target unchanged\n");
-        return WSH_SHELL_RET_STATE_ERROR;
+    if (has_voltage) {
+        if (!app_hv_set_voltage((uint16_t)voltage_v)) {
+            WSH_SHELL_PRINT_ERR("HV target unchanged\n");
+            return WSH_SHELL_RET_STATE_ERROR;
+        }
+        app_settings_request_save();
     }
     if (!app_hv_get_status(&status)) {
         WSH_SHELL_PRINT_ERR("HV status unavailable\n");

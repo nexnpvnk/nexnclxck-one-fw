@@ -49,8 +49,10 @@
 #define APP_CFG_ALARM_ENABLED             0U
 #define APP_CFG_CHIME_ENABLED             0U
 
-/* Startup and behavior parameters below are never stored in Flash. */
+/* Service menu voltage. The panel profile supplies the scan timing defaults. */
 #define APP_CFG_HV_TARGET_V               180U
+
+/* Startup and behavior parameters below are never stored in Flash. */
 #define APP_CFG_BME280_SAMPLE_INTERVAL_MS 250U
 #define APP_CFG_BME280_PREFETCH_MS        250U
 #define APP_CFG_BME280_REQUEST_TIMEOUT_MS 250U

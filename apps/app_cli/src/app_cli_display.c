@@ -180,7 +180,9 @@ static WSH_SHELL_RET_STATE_t prv_handler(
         WSH_SHELL_PRINT_ERR("Display unchanged: %s\n", nixie_status_name(result));
         return WSH_SHELL_RET_STATE_ERROR;
     }
-    if (brightness_pm != current.brightness_pm) {
+    if (brightness_pm != current.brightness_pm ||
+        refresh_rate_hz != current.refresh_rate_hz ||
+        blanking_time_us != current.blanking_time_us) {
         app_settings_request_save();
     }
     return prv_print_status();

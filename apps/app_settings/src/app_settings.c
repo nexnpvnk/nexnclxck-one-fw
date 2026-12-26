@@ -17,7 +17,9 @@
 
 #include <string.h>
 
-#define SAVE_RETRY_MS 1000U
+/* Change the tag whenever the on-flash layout or meaning of a field changes. */
+#define SETTINGS_FORMAT 0x5301U
+#define SAVE_RETRY_MS   1000U
 
 _Static_assert((unsigned)APP_CFG_DISPLAY_EFFECT < APP_UI_EFFECT_COUNT, "Unknown factory digit transition");
 _Static_assert((unsigned)APP_CFG_DISPLAY_POINTS < APP_UI_POINTS_COUNT, "Unknown factory separator effect");
@@ -26,8 +28,11 @@ _Static_assert((unsigned)APP_CFG_EXERCISE_MODE < APP_UI_EXERCISE_COUNT, "Unknown
 _Static_assert((unsigned)APP_CFG_SECONDS_EFFECT < APP_UI_EFFECT_COUNT, "Unknown seconds transition");
 _Static_assert((unsigned)APP_CFG_DISPLAY_DOTS < APP_UI_DOTS_COUNT, "Unknown internal dot effect");
 
-/* The first five options follow screen_t. Never store temporary brightness limits or previews. */
+/* Store only accepted parameters, never previews or temporary brightness limits. */
 typedef struct {
+    uint16_t format;
+    uint16_t hv_target_v;
+    nixie_timing_t timing;
     app_schedule_t schedule;
     uint16_t brightness_pm;
     int16_t ppm;
@@ -40,7 +45,7 @@ typedef struct {
     uint8_t brightness;
 } preferences_t;
 
-_Static_assert(sizeof(preferences_t) == 46U, "Settings must have a fixed layout without padding");
+_Static_assert(sizeof(preferences_t) == 54U, "Settings must have a fixed layout without padding");
 _Static_assert(
     APP_CFG_AUTO_TIME_S <= 9999U &&
         APP_CFG_AUTO_DATE_S <= 99U &&
@@ -65,6 +70,8 @@ _Static_assert(APP_CFG_RTC_TRIM_PPM >= -487 && APP_CFG_RTC_TRIM_PPM <= 488, "RTC
 
 /* Keep the last confirmed values for peripherals that are unavailable this boot. */
 static preferences_t preferences = {
+    .format = SETTINGS_FORMAT,
+    .hv_target_v = APP_CFG_HV_TARGET_V,
     .schedule.options =
         {
             [SCREEN_TIME] = APP_CFG_AUTO_TIME_S,
@@ -144,13 +151,14 @@ bool app_settings_set_effects(const app_ui_effect_settings_t* new_settings) {
 }
 
 /**
- * \brief           Apply the saved day preferences before the first illuminated frame
+ * \brief           Restore confirmed preferences before the first HV start and illuminated frame
  */
 void app_settings_init(void) {
     preferences_t saved;
-    const nixie_timing_t* timing = &app_display_profile()->timing;
-    bool found = bsp_settings_read(&saved, sizeof(saved));
+    const app_display_profile_t* profile = app_display_profile();
+    bool found = bsp_settings_read(&saved, sizeof(saved)) && saved.format == SETTINGS_FORMAT;
 
+    preferences.timing = profile->timing;
     app_clock_restore_calibration(found ? saved.ppm : APP_CFG_RTC_TRIM_PPM);
     if (!found) {
         return;
@@ -158,8 +166,23 @@ void app_settings_init(void) {
     if (!prv_effects_valid(&saved.effects)) {
         saved.effects = preferences.effects;
     }
+    /* The regulator still holds the factory target if the saved voltage is rejected. */
+    (void)app_hv_set_voltage(saved.hv_target_v);
+
+    /* Validate the pair against this panel before the first illuminated frame. */
+    if (saved.brightness_pm > NIXIE_BRIGHTNESS_MAX) {
+        saved.brightness_pm = profile->brightness_pm;
+    }
+    if (app_display_set_parameters(saved.brightness_pm, saved.timing.refresh_rate_hz, saved.timing.blanking_time_us) ==
+        NIXIE_INVALID_TIMING) {
+        saved.timing = profile->timing;
+        (void)app_display_set_parameters(
+            saved.brightness_pm,
+            saved.timing.refresh_rate_hz,
+            saved.timing.blanking_time_us
+        );
+    }
     preferences = saved;
-    (void)app_display_set_parameters(saved.brightness_pm, timing->refresh_rate_hz, timing->blanking_time_us);
     (void)app_light_set_effect((ledfx_effect_t)saved.effect);
     (void)app_light_set_colors(saved.primary, saved.secondary);
     (void)app_light_set_speed(saved.speed);
@@ -182,10 +205,16 @@ static bool prv_save_preferences(void) {
     preferences_t previous;
     app_light_status_t light;
     app_display_status_t display;
+    app_hv_status_t hv;
     app_sound_settings_t sound;
 
+    if (app_hv_get_status(&hv)) {
+        preferences.hv_target_v = hv.target_v;
+    }
     if (app_display_get_status(&display)) {
         preferences.brightness_pm = display.brightness_pm;
+        preferences.timing.refresh_rate_hz = display.refresh_rate_hz;
+        preferences.timing.blanking_time_us = display.blanking_time_us;
     }
     preferences.ppm = app_clock_get_status().trim_target_ppm;
     if (app_light_get_status(&light)) {

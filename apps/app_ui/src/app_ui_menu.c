@@ -747,7 +747,7 @@ static void prv_menu_commit(uint32_t now) {
     menu.direction = 0;
     menu.saving = result == NIXIE_BUSY;
     if (result == NIXIE_OK) {
-        if (menu.changed && !prv_menu_is_calendar() && menu.group != MENU_SERVICE) {
+        if (menu.changed && !prv_menu_is_calendar()) {
             app_settings_request_save();
         }
         prv_menu_leave_editor(now, menu.changed);
