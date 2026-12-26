@@ -6,6 +6,9 @@
 #include <stddef.h>
 #include <string.h>
 
+/* At 1% and full anode gain, 50 us is the first budget that rounds to a 1 us pulse. */
+#define DISPLAY_MIN_ON_BUDGET_US 50U
+
 typedef struct {
     nixie_timing_t timing;
     uint16_t brightness_pm;
@@ -34,6 +37,7 @@ static nixie_status_t prv_compile_configuration(
     const nixie_caps_t* caps = bsp_nixie_caps();
     const nixie_timing_t* timing = use_profile_output ? &profile->timing : &candidate->timing;
     nixie_frame_t frame;
+    nixie_status_t result;
     const uint32_t gain_scale = (uint32_t)UINT8_MAX * UINT8_MAX;
 
     if (((uint32_t)content->blink_elements >> profile->board.element_count) != 0U) {
@@ -70,7 +74,13 @@ static nixie_status_t prv_compile_configuration(
         frame.anode_brightness_pm[idx] =
             (uint16_t)(((uint32_t)profile->anode_brightness_pm[idx] * gain + gain_scale / 2U) / gain_scale);
     }
-    return nixie_compile_validated(&profile->board, timing, &frame, caps, &scratch_plan, &last_issue);
+    result = nixie_compile_validated(&profile->board, timing, &frame, caps, &scratch_plan, &last_issue);
+    /* Validate the slot even for a blank startup frame or a fully faded digit. */
+    if (result == NIXIE_OK && scratch_plan.slot_us < timing->blanking_time_us + DISPLAY_MIN_ON_BUDGET_US) {
+        last_issue = (nixie_issue_t){NIXIE_INVALID_TIMING, UINT8_MAX};
+        return last_issue.status;
+    }
+    return result;
 }
 
 /**
