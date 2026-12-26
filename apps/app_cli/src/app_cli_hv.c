@@ -56,6 +56,8 @@ static const char* prv_bsp_fault_name(uint8_t fault) {
             return "none";
         case BSP_HV_FAULT_INIT:
             return "init";
+        case BSP_HV_FAULT_ADC_OVERRUN:
+            return "adc overrun";
         case BSP_HV_FAULT_OVERVOLTAGE:
             return "overvoltage";
         case BSP_HV_FAULT_TIMEOUT:

@@ -22,6 +22,7 @@ extern "C" {
 typedef enum {
     BSP_HV_FAULT_NONE = 0,
     BSP_HV_FAULT_INIT = 1,
+    BSP_HV_FAULT_ADC_OVERRUN = 2,
     BSP_HV_FAULT_OVERVOLTAGE = 3,
     BSP_HV_FAULT_TIMEOUT = 4,
     BSP_HV_FAULT_SHUTDOWN = 5,
