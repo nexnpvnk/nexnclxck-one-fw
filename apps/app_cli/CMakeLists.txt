@@ -12,6 +12,7 @@ target_sources(app_cli
         src/app_cli_info.c
         src/app_cli_clock.c
         src/app_cli_display.c
+        src/app_cli_ldr.c
         src/app_cli_light.c
 )
 

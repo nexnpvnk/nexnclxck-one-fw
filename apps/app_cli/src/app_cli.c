@@ -8,6 +8,7 @@
 #include "app_cli_clock.h"
 #include "app_cli_display.h"
 #include "app_cli_info.h"
+#include "app_cli_ldr.h"
 #include "app_cli_light.h"
 #include "bsp_time.h"
 #include "bsp_uart.h"
@@ -83,6 +84,7 @@ static const WshShellCmd_t* app_cli_commands[] = {
     &app_cli_hv_cmd,
 #endif /* APP_CLI_DEVICE_COMMANDS */
     &app_cli_display_cmd,
+    &app_cli_ldr_cmd,
     &app_cli_light_cmd,
     &uart_cmd,
 };
