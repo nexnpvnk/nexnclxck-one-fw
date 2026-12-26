@@ -519,7 +519,7 @@ static bool prv_render_number(uint8_t* symbols, uint16_t* dots, uint32_t value, 
 }
 
 /**
- * \brief           Publish the frame and synchronize LEDs only to accepted digit content
+ * \brief           Synchronize LEDs with digits and internal commas in the accepted frame
  * \param[in]       frame: Candidate including both pulses of a crossfade
  * \return          Display publication status
  */
@@ -531,7 +531,8 @@ nixie_status_t app_ui_publish(const app_display_frame_t* frame) {
         for (uint8_t idx = 0U; idx < layout->digit_count; ++idx) {
             uint8_t element = layout->digits[idx];
 
-            if ((frame->blend < UINT8_MAX && frame->symbols[element] < NIXIE_DIGIT_COUNT) ||
+            if ((frame->dot_elements & (1U << element)) != 0U ||
+                (frame->blend < UINT8_MAX && frame->symbols[element] < NIXIE_DIGIT_COUNT) ||
                 (frame->blend != 0U && frame->blend_symbols[element] < NIXIE_DIGIT_COUNT)) {
                 visible |= layout->digit_led_masks[idx];
             }
