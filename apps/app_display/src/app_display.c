@@ -22,6 +22,18 @@ static bool initialized;
 static bool enabled;
 
 /**
+ * \brief           Apply the frame ceiling to the selected display level
+ * \param[in]       brightness_pm: User or temporary profile level in permille
+ * \param[in]       dimming_pm: Validated reduction of the full-scale ceiling
+ * \return          Global brightness before individual anode gains and fades
+ */
+static uint16_t prv_effective_brightness(uint16_t brightness_pm, uint16_t dimming_pm) {
+    uint16_t limit = NIXIE_BRIGHTNESS_MAX - dimming_pm;
+
+    return brightness_pm < limit ? brightness_pm : limit;
+}
+
+/**
  * \brief           Compile logical content with the requested output parameters
  * \param[in]       candidate: User brightness and timing
  * \param[in]       content: Logical display frame
@@ -56,9 +68,7 @@ static nixie_status_t prv_compile_configuration(
         last_issue = (nixie_issue_t){NIXIE_INVALID_ARGUMENT, UINT8_MAX};
         return last_issue.status;
     }
-    if (frame.brightness_pm > NIXIE_BRIGHTNESS_MAX - content->dimming_pm) {
-        frame.brightness_pm = NIXIE_BRIGHTNESS_MAX - content->dimming_pm;
-    }
+    frame.brightness_pm = prv_effective_brightness(frame.brightness_pm, content->dimming_pm);
     frame.dot_elements = content->dot_elements;
     for (uint8_t idx = 0U; idx < caps->anode_count; ++idx) {
         uint32_t attenuation = content->attenuation[idx];
@@ -189,16 +199,22 @@ nixie_status_t app_display_set_parameters(uint16_t brightness_pm, uint16_t refre
     return result;
 }
 
+/**
+ * \brief           Read the configured user level and the level of the last accepted frame
+ * \param[out]      status: Display settings and scan status
+ * \return          True when the display and scanner are ready to report status
+ */
 bool app_display_get_status(app_display_status_t* status) {
-    if (status == NULL || !initialized) {
-        return false;
-    }
     bsp_nixie_status_t hardware;
-    if (!bsp_nixie_get_status(&hardware)) {
+    uint16_t level;
+
+    if (status == NULL || !initialized || !bsp_nixie_get_status(&hardware)) {
         return false;
     }
+    level = current_frame.use_profile_output ? display_default_profile.brightness_pm : parameters.brightness_pm;
     *status = (app_display_status_t){
         .brightness_pm = parameters.brightness_pm,
+        .effective_brightness_pm = hardware.running ? prv_effective_brightness(level, current_frame.dimming_pm) : 0U,
         .refresh_rate_hz = parameters.timing.refresh_rate_hz,
         .blanking_time_us = parameters.timing.blanking_time_us,
         .running = hardware.running,

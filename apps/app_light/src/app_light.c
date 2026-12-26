@@ -270,6 +270,22 @@ void app_light_end_preview(bool applied) {
     app_light_set_preview(NULL, 0U);
 }
 
+/**
+ * \brief           Select the lighting level used by the renderer
+ * \return          Preview brightness or the limited user level, in the range 0..255
+ */
+static uint8_t prv_effective_brightness(void) {
+    if (preview_active) {
+        return preview.brightness;
+    }
+    return brightness < brightness_limit ? brightness : brightness_limit;
+}
+
+/**
+ * \brief           Read the configured lighting and the current global output level
+ * \param[out]      status: Lighting settings and effective brightness
+ * \return          True when the lighting application is initialized and status is valid
+ */
 bool app_light_get_status(app_light_status_t* status) {
     if (!initialized || status == NULL) {
         return false;
@@ -281,6 +297,7 @@ bool app_light_get_status(app_light_status_t* status) {
         .secondary = config.secondary,
         .speed = config.speed,
         .brightness = brightness,
+        .effective_brightness = prv_effective_brightness(),
         .led_count = led_count,
     };
 
@@ -323,14 +340,13 @@ void app_light_process(void) {
         ledfx_config_t rendered = config;
         ledfx_rgb_t pixels[BSP_WS2812_MAX_LEDS];
         uint64_t elapsed_ms = preview_active ? preview_elapsed_ms : effect_elapsed_ms;
-        uint8_t level = brightness < brightness_limit ? brightness : brightness_limit;
+        uint8_t level = prv_effective_brightness();
 
         if (preview_active) {
             rendered.effect = preview.effect;
             rendered.primary = preview.primary;
             rendered.secondary = preview.secondary;
             rendered.speed = preview.speed;
-            level = preview.brightness;
         } else if (indicator_active) {
             rendered.effect = LEDFX_EFFECT_STATIC;
             rendered.primary = indicator;

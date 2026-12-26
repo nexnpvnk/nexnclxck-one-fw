@@ -96,6 +96,7 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
         "State        : %s\n"
         "Tubes        : %s\n"
         "Brightness   : %u.%u %%\n"
+        "Effective    : %u.%u %%\n"
         "Refresh rate : %u Hz\n"
         "Blanking     : %u us\n"
         "Separators   : %s\n",
@@ -103,6 +104,8 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
         tubes,
         (unsigned)(status.brightness_pm / 10U),
         (unsigned)(status.brightness_pm % 10U),
+        (unsigned)(status.effective_brightness_pm / 10U),
+        (unsigned)(status.effective_brightness_pm % 10U),
         (unsigned)status.refresh_rate_hz,
         (unsigned)status.blanking_time_us,
         status.separators_on ? "on" : "off"

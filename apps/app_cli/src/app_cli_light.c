@@ -80,7 +80,8 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
         "Primary      : 0x%02X%02X%02X\n"
         "Secondary    : 0x%02X%02X%02X\n"
         "Speed        : %u/255\n"
-        "Brightness   : %u/255\n",
+        "Brightness   : %u/255\n"
+        "Effective    : %u/255\n",
         (unsigned)status.led_count,
         ledfx_effect_names[status.effect],
         (unsigned)status.primary.r,
@@ -90,7 +91,8 @@ static WSH_SHELL_RET_STATE_t prv_print_status(void) {
         (unsigned)status.secondary.g,
         (unsigned)status.secondary.b,
         (unsigned)status.speed,
-        (unsigned)status.brightness
+        (unsigned)status.brightness,
+        (unsigned)status.effective_brightness
     );
     return WSH_SHELL_RET_STATE_SUCCESS;
 }

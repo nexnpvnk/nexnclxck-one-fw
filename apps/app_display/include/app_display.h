@@ -49,8 +49,9 @@ typedef struct {
 } app_display_frame_t;
 
 typedef struct {
-    uint16_t brightness_pm;
-    uint16_t refresh_rate_hz; /* Accepted target; publication occurs at a frame boundary. */
+    uint16_t brightness_pm;           /* User setting in permille. */
+    uint16_t effective_brightness_pm; /* Accepted frame level before per-anode attenuation, zero when stopped. */
+    uint16_t refresh_rate_hz;         /* Accepted target; publication occurs at a frame boundary. */
     uint16_t blanking_time_us;
     bool running;
     bool separators_on; /* RTC gate of lit separator slots in the active frame. */

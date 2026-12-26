@@ -15,8 +15,9 @@ typedef struct {
     ledfx_effect_t effect;
     ledfx_rgb_t primary;
     ledfx_rgb_t secondary;
-    uint8_t speed;      /* 0..255; higher is faster. */
-    uint8_t brightness; /* 0..255; 0 turns lighting off. */
+    uint8_t speed;                /* 0..255; higher is faster. */
+    uint8_t brightness;           /* User setting, 0..255. */
+    uint8_t effective_brightness; /* Global level before per-pixel masks and effects. */
     uint8_t led_count;
 } app_light_status_t;
 
@@ -48,7 +49,7 @@ void app_light_set_preview(const app_light_status_t* draft, uint16_t focus_leds)
  * previewed effect and speed match the committed settings. */
 void app_light_end_preview(bool applied);
 
-/* Foreground-only. Read requested parameters, independent of DMA completion.
+/* Foreground-only. Read requested settings and the effective level, independent of DMA completion.
  * Returns false for NULL or before successful initialization. */
 bool app_light_get_status(app_light_status_t* status);
 
