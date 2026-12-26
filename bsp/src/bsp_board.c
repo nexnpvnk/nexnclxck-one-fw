@@ -71,10 +71,7 @@ static void gpio_init(void) {
         RCC_AHBENR_GPIOAEN | RCC_AHBENR_GPIOBEN | RCC_AHBENR_GPIOCEN | RCC_AHBENR_GPIODEN | RCC_AHBENR_GPIOFEN;
     (void)RCC->AHBENR;
     analog_pins(GPIOF, GPIO_ODR_0 | GPIO_ODR_1 | GPIO_ODR_4 | GPIO_ODR_5 | GPIO_ODR_6 | GPIO_ODR_7);
-    analog_pins(
-        GPIOA,
-        GPIO_ODR_0 | GPIO_ODR_1 | GPIO_ODR_3 | GPIO_ODR_4 | GPIO_ODR_8 | GPIO_ODR_11 | GPIO_ODR_12 | GPIO_ODR_15
-    );
+    analog_pins(GPIOA, GPIO_ODR_0 | GPIO_ODR_3 | GPIO_ODR_4 | GPIO_ODR_8 | GPIO_ODR_11 | GPIO_ODR_12 | GPIO_ODR_15);
 
     /* The .ioc starts all eight anodes and sixteen cathodes LOW.
      * Preload every latch, then configure the electrical fields before MODER. */
@@ -126,6 +123,7 @@ void bsp_board_init(void) {
     bsp_i2c_hw_init();
     bsp_buzzer_hw_init();
     bsp_ws2812_hw_init();
+    bsp_adc_hw_init();
     bsp_hv_hw_init();
     bsp_nixie_hw_init();
 }

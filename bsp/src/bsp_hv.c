@@ -1,27 +1,18 @@
 
 #include "bsp_hv.h"
 
+#include "bsp_adc.h"
 #include "bsp_hw.h"
-#include "bsp_ldr.h"
 #include "bsp_time.h"
 
 #include <stddef.h>
 
-#define BSP_HV_VDDA_MV       3300U
-#define BSP_HV_DIVIDER_RATIO 101U
-#define BSP_HV_ADC_MAX       4095U
-#define BSP_ADC_CHANNELS     (ADC_CHSELR_CHSEL2 | ADC_CHSELR_CHSEL1)
-#define BSP_ADC_CONFIG                                                                                                 \
-    (ADC_CFGR1_EXTSEL_0 | ADC_CFGR1_EXTSEL_1 | ADC_CFGR1_EXTEN_0 | ADC_CFGR1_SCANDIR | ADC_CFGR1_WAIT)
-#define BSP_LDR_WINDOW             100U
-#define BSP_LDR_MAX_AGE_MS         150U
+#define BSP_HV_DIVIDER_RATIO       101U
 
 #define BSP_HV_OVP_VOLTAGE_MV      260000U
 #define BSP_HV_OVP_CONFIRM_SAMPLES 3U
 
 #define BSP_HV_ADC_TIMEOUT_MS      10U
-#define BSP_HV_ADC_INIT_TIMEOUT_MS 100U
-#define BSP_HV_ADC_SAMPLE_TIME     (ADC_SMPR_SMP_2 | ADC_SMPR_SMP_0) /* 55.5 clocks: 3.96 us. */
 #define BSP_HV_SAMPLE_OFFSET_TICKS (2U * (PLATFORM_HCLK_HZ / 1000000U))
 
 /*
@@ -59,7 +50,9 @@ _Static_assert(
     "The ADC sample offset must fit the shortest PWM period"
 );
 
-#define BSP_HV_OVP_RAW ((BSP_HV_OVP_VOLTAGE_MV * BSP_HV_ADC_MAX) / (BSP_HV_VDDA_MV * BSP_HV_DIVIDER_RATIO))
+#define BSP_HV_OVP_RAW ((BSP_HV_OVP_VOLTAGE_MV * BSP_ADC_MAX) / (BSP_ADC_VDDA_MV * BSP_HV_DIVIDER_RATIO))
+
+_Static_assert(BSP_HV_OVP_RAW > 0U && BSP_HV_OVP_RAW < BSP_ADC_MAX, "HV watchdog threshold must be within ADC range");
 
 static struct {
     volatile uint32_t voltage_mv;
@@ -80,20 +73,8 @@ static struct {
     void* callback_arg;
 } hv;
 
-/* Only the ADC IRQ writes these fields. Keep the published window separate
- * from the accumulator so the foreground never sees a partial average. */
-static struct {
-    uint32_t sum;
-    volatile uint32_t window_sum;
-    volatile uint32_t window_ms;
-    volatile uint32_t sample_ms;
-    volatile uint16_t raw;
-    uint8_t count;
-    volatile bool ready;
-} ldr;
-
 static uint32_t prv_adc_to_voltage(uint16_t raw) {
-    return ((uint32_t)raw * BSP_HV_VDDA_MV * BSP_HV_DIVIDER_RATIO + BSP_HV_ADC_MAX / 2U) / BSP_HV_ADC_MAX;
+    return ((uint32_t)raw * BSP_ADC_VDDA_MV * BSP_HV_DIVIDER_RATIO + BSP_ADC_MAX / 2U) / BSP_ADC_MAX;
 }
 
 /* Both counters run from the same 48 MHz clock. An integer number of PWM
@@ -156,25 +137,13 @@ void bsp_hv_shutdown(void) {
     prv_trip(BSP_HV_FAULT_SHUTDOWN);
 }
 
-static bool prv_adc_wait(volatile uint32_t* reg, uint32_t mask, uint32_t value) {
-    uint32_t start = bsp_time_ms();
-    while ((*reg & mask) != value) {
-        if ((uint32_t)(bsp_time_ms() - start) >= BSP_HV_ADC_INIT_TIMEOUT_MS) {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
     if (hv.initialized) {
         return true;
     }
 
-    /* Check only CKMODE in CFGR2: reserved bits can read back nonzero. */
-    if ((RCC->APB2ENR & (RCC_APB2ENR_ADC1EN | RCC_APB2ENR_TIM17EN)) != (RCC_APB2ENR_ADC1EN | RCC_APB2ENR_TIM17EN) ||
+    if ((RCC->APB2ENR & RCC_APB2ENR_TIM17EN) == 0U ||
         (RCC->APB1ENR & RCC_APB1ENR_TIM3EN) == 0U ||
-        (RCC->CR2 & RCC_CR2_HSI14RDY) == 0U ||
         SystemCoreClock != PLATFORM_HCLK_HZ ||
         (RCC->CFGR & RCC_CFGR_PPRE) != 0U ||
         TIM3->PSC != 0U ||
@@ -182,12 +151,7 @@ bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
         (TIM3->CR2 & TIM_CR2_MMS) != TIM_CR2_MMS_1 ||
         (TIM3->CR1 & TIM_CR1_CEN) != 0U ||
         TIM17->PSC != 0U ||
-        TIM17->ARR != BSP_TIM17_ARR ||
-        (ADC1->CFGR2 & ADC_CFGR2_CKMODE) != 0U ||
-        ADC1->CHSELR != BSP_ADC_CHANNELS ||
-        ADC1->SMPR != BSP_HV_ADC_SAMPLE_TIME ||
-        ADC1->CFGR1 != BSP_ADC_CONFIG ||
-        ADC1->CR != 0U) {
+        TIM17->ARR != BSP_TIM17_ARR) {
         prv_trip(BSP_HV_FAULT_INIT);
         return false;
     }
@@ -212,27 +176,9 @@ bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
 
     prv_pwm_disable();
 
-    /* Calibration requires ADEN=0 and DMAEN=0. TIM3 is still stopped. */
-    ADC1->IER = 0U;
-    ADC1->CR |= ADC_CR_ADCAL;
-    if (!prv_adc_wait(&ADC1->CR, ADC_CR_ADCAL, 0U)) {
+    if (!bsp_adc_init(BSP_HV_OVP_RAW)) {
         prv_trip(BSP_HV_FAULT_INIT);
         return false;
-    }
-
-    /* Single-channel watchdog on IN2 only. A dark GL5528 can reach full scale. */
-    ADC1->TR = BSP_HV_OVP_RAW << ADC_TR1_HT1_Pos;
-    ADC1->CFGR1 |= ADC_CFGR1_AWDSGL | ADC_CFGR1_AWDEN | ADC_CFGR1_AWDCH_1;
-
-    ADC1->ISR = ADC_ISR_ADRDY;
-    uint32_t start = bsp_time_ms();
-    /* ES0202: calibration can clear ADEN for four ADC clocks. Reassert until ready. */
-    while ((ADC1->ISR & ADC_ISR_ADRDY) == 0U) {
-        ADC1->CR |= ADC_CR_ADEN;
-        if ((uint32_t)(bsp_time_ms() - start) >= BSP_HV_ADC_INIT_TIMEOUT_MS) {
-            prv_trip(BSP_HV_FAULT_INIT);
-            return false;
-        }
     }
 
     /*
@@ -247,11 +193,7 @@ bool bsp_hv_init(bsp_hv_sample_cb_t callback, void* arg) {
     hv.last_sample_ms = bsp_time_ms();
     hv.initialized = true;
 
-    ADC1->ISR = ADC_ISR_EOC | ADC_ISR_EOS | ADC_ISR_OVR | ADC_ISR_AWD;
-    NVIC_ClearPendingIRQ(ADC1_COMP_IRQn);
-    ADC1->IER = ADC_IER_EOCIE | ADC_IER_OVRIE | ADC_IER_AWDIE;
-    __DMB();
-    ADC1->CR |= ADC_CR_ADSTART; /* Arm the external trigger, then start its source. */
+    bsp_adc_arm();
     prv_synchronize_sampling();
 
     return true;
@@ -284,7 +226,7 @@ bool bsp_hv_set_enabled(bool enabled) {
         hv.adc_raw < BSP_HV_OVP_RAW &&
         (TIM17->CCER & TIM_CCER_CC1E) != 0U &&
         (TIM17->CR1 & TIM_CR1_CEN) != 0U &&
-        (ADC1->ISR & ADC_ISR_AWD) == 0U &&
+        !bsp_adc_watchdog_pending() &&
         (uint32_t)(bsp_time_ms() - hv.last_sample_ms) <= BSP_HV_ADC_TIMEOUT_MS;
 
     if (ready) {
@@ -410,107 +352,34 @@ bsp_hv_fault_t bsp_hv_get_fault(void) {
     return hv.fault;
 }
 
-/**
- * \brief           Accumulate approximately 100 ms of PA1 samples without division in the IRQ
- * \param[in]       raw: IN1 conversion at the end of the sequence
- */
-static void prv_ldr_sample(uint16_t raw) {
-    uint32_t now = bsp_time_ms();
+/** \brief           Latch a conversion loss before accepting any more feedback */
+void bsp_hv_adc_overrun(void) {
+    prv_trip(BSP_HV_FAULT_ADC_OVERRUN);
+}
 
-    if (now - ldr.sample_ms > BSP_HV_ADC_TIMEOUT_MS) {
-        ldr.count = 0U;
-        ldr.sum = 0U;
-        ldr.ready = false;
-    }
-    ldr.raw = raw;
-    ldr.sample_ms = now;
-    ldr.sum += raw;
-    if (++ldr.count == BSP_LDR_WINDOW) {
-        ldr.window_sum = ldr.sum;
-        ldr.window_ms = now;
-        ldr.ready = true;
-        ldr.count = 0U;
-        ldr.sum = 0U;
+/** \brief           Inhibit the output immediately while retaining the requested duty */
+void bsp_hv_ovp_hold(void) {
+    TIM17->BDTR &= ~TIM_BDTR_MOE;
+    __DSB();
+    if (hv.enabled && hv.fault == BSP_HV_FAULT_NONE) {
+        hv.ovp_suspended = true;
     }
 }
 
 /**
- * \brief           Read the GL5528 divider without touching the ADC or its trigger
- * \param[out]      reading: Latest raw code and statistics for the last complete window
- * \return          True when a complete window and fresh samples are available
+ * \brief           Process one IN2 result for protection and closed-loop control
+ * \param[in]       raw: HV feedback conversion
+ * \param[in]       watchdog: Watchdog flag captured with this conversion
  */
-bool bsp_ldr_get(bsp_ldr_reading_t* reading) {
-    uint32_t primask;
-    uint32_t now;
-    uint32_t sum;
-    uint32_t mean;
-    uint16_t raw;
-
-    if (reading == NULL) {
-        return false;
-    }
-    primask = __get_PRIMASK();
-    __disable_irq();
-    now = bsp_time_ms();
-    if (!ldr.ready || now - ldr.sample_ms > BSP_HV_ADC_TIMEOUT_MS || now - ldr.window_ms > BSP_LDR_MAX_AGE_MS) {
-        __set_PRIMASK(primask);
-        return false;
-    }
-    raw = ldr.raw;
-    sum = ldr.window_sum;
-    __set_PRIMASK(primask);
-
-    mean = (sum + BSP_LDR_WINDOW / 2U) / BSP_LDR_WINDOW;
-    reading->raw = raw;
-    reading->mean = (uint16_t)mean;
-    reading->voltage_mv = (uint16_t)((mean * BSP_HV_VDDA_MV + BSP_HV_ADC_MAX / 2U) / BSP_HV_ADC_MAX);
-    /* The GL5528 is the low side of the divider. More light means less voltage. */
-    reading->light_permille = (uint16_t)(((BSP_HV_ADC_MAX - mean) * 1000U + BSP_HV_ADC_MAX / 2U) / BSP_HV_ADC_MAX);
-    return true;
-}
-
-/** \brief           Dispatch each conversion by its hardware end-of-sequence flag */
-void bsp_hv_adc_irq(void) {
-    uint32_t flags = ADC1->ISR;
-    uint32_t pending = flags & ADC1->IER;
+void bsp_hv_adc_sample(uint16_t raw, bool watchdog) {
     uint32_t voltage;
-    uint16_t raw;
-    bool have_sample = (pending & ADC_ISR_EOC) != 0U;
-    bool last = (flags & ADC_ISR_EOS) != 0U;
-    bool watchdog = (pending & ADC_ISR_AWD) != 0U;
-    bool high;
+    bool high = raw >= BSP_HV_OVP_RAW;
     bool valid;
 
-    /* With WAIT, overrun is unexpected. Never use an ambiguous sample for control. */
-    if ((pending & ADC_ISR_OVR) != 0U) {
-        prv_trip(BSP_HV_FAULT_ADC_OVERRUN);
-        ldr.ready = false;
-        ldr.count = 0U;
-        ldr.sum = 0U;
-        ADC1->ISR = ADC_ISR_OVR | ADC_ISR_AWD | ADC_ISR_EOS | ADC_ISR_EOC;
-        return;
-    }
-    /* WAIT holds the current result until DR is read. Acknowledge only the
-     * captured flags first so a delayed IRQ cannot clear the next EOS or AWD. */
-    ADC1->ISR = flags & (ADC_ISR_EOS | ADC_ISR_AWD);
-    raw = have_sample ? (uint16_t)ADC1->DR : 0U;
-    high = have_sample && !last && raw >= BSP_HV_OVP_RAW;
-
-    /* Stop energy input immediately, retaining CCR1 and the requested duty.
-     * ADC freshness monitoring stays active while the output is held off. */
     if (watchdog || high) {
-        TIM17->BDTR &= ~TIM_BDTR_MOE;
-        __DSB();
-        if (hv.enabled && hv.fault == BSP_HV_FAULT_NONE) {
-            hv.ovp_suspended = true;
-        }
+        bsp_hv_ovp_hold();
     }
-
-    if (!have_sample || !hv.initialized) {
-        return;
-    }
-    if (last) {
-        prv_ldr_sample(raw);
+    if (!hv.initialized) {
         return;
     }
 
@@ -530,7 +399,7 @@ void bsp_hv_adc_irq(void) {
             hv.ovp_samples = 0U;
             /* An AWD flag with a newer safe DR sample still needs a clean EOC.
              * Do not re-enable if another conversion has raised AWD meanwhile. */
-            if (!watchdog && (ADC1->ISR & ADC_ISR_AWD) == 0U && hv.ovp_suspended && hv.enabled) {
+            if (!watchdog && !bsp_adc_watchdog_pending() && hv.ovp_suspended && hv.enabled) {
                 hv.ovp_suspended = false;
                 TIM17->BDTR |= TIM_BDTR_MOE;
             }
@@ -542,28 +411,6 @@ void bsp_hv_adc_irq(void) {
     if (hv.callback != NULL) {
         hv.callback(voltage, hv.fault, valid, hv.callback_arg);
     }
-}
-
-static void prv_adc_hw_init(void) {
-    RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
-    RCC->AHBENR |= RCC_AHBENR_GPIOAEN;
-    (void)RCC->APB2ENR;
-    /* Configuration only. Calibration and conversion start belong to BSP HV. */
-    RCC->APB2RSTR |= RCC_APB2RSTR_ADC1RST;
-    RCC->APB2RSTR &= ~RCC_APB2RSTR_ADC1RST;
-    GPIOA->MODER |= GPIO_MODER_MODER2;
-    GPIOA->PUPDR &= ~GPIO_PUPDR_PUPDR2;
-    ADC1->IER = 0U;
-    /* PA1 is already analog without pulls in gpio_init(). On each TIM3 TRGO,
-     * sample IN2 first at the PWM phase, then IN1 after the IN2 read. */
-    ADC1->CFGR1 = BSP_ADC_CONFIG;
-    ADC1->CFGR2 = 0U; /* Asynchronous HSI14 / 1. */
-    ADC1->SMPR = BSP_HV_ADC_SAMPLE_TIME;
-    ADC1->CHSELR = BSP_ADC_CHANNELS;
-    ADC1->ISR = ADC_ISR_ADRDY | ADC_ISR_EOSMP | ADC_ISR_EOC | ADC_ISR_EOS | ADC_ISR_OVR | ADC_ISR_AWD;
-    NVIC_ClearPendingIRQ(ADC1_COMP_IRQn);
-    NVIC_SetPriority(ADC1_COMP_IRQn, BSP_IRQ_PRIORITY_HV);
-    NVIC_EnableIRQ(ADC1_COMP_IRQn);
 }
 
 static void prv_sample_timer_hw_init(void) {
@@ -610,7 +457,6 @@ static void prv_pwm_hw_init(void) {
 }
 
 void bsp_hv_hw_init(void) {
-    prv_adc_hw_init();
     prv_sample_timer_hw_init();
     prv_pwm_hw_init();
 }

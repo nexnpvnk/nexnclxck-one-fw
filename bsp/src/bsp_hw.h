@@ -33,6 +33,7 @@ void bsp_uart_hw_init(void);
 void bsp_i2c_hw_init(void);
 void bsp_buzzer_hw_init(void);
 void bsp_ws2812_hw_init(void);
+void bsp_adc_hw_init(void);
 void bsp_hv_hw_init(void);
 void bsp_hv_tick(uint32_t now_ms);
 void bsp_nixie_hw_init(void);
