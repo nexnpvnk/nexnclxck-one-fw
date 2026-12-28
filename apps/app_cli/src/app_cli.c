@@ -27,13 +27,13 @@ static const WshShellCmd_t* app_cli_commands[] = {&app_cli_info_cmd};
 
 #if WSH_SHELL_AUTOCOMPLETE
 _Static_assert(
-    WSH_SHELL_ARR_LEN(app_cli_commands) + 1U <= WSH_SHELL_AUTOCOMPLETE_MAX_CANDIDATES,
-    "Autocomplete must fit all root commands plus the built-in wsh command"
+    WSH_SHELL_ARR_LEN(app_cli_commands) + WSH_SHELL_DEF_COMMAND <= WSH_SHELL_AUTOCOMPLETE_MAX_CANDIDATES,
+    "Autocomplete must fit all enabled root commands"
 );
 #endif /* WSH_SHELL_AUTOCOMPLETE */
 
 /**
- * \brief           Register the application commands alongside the built-in shell commands
+ * \brief           Register the application commands with the shell
  * \param[in]       shell: Initialized console
  * \return          Whether the command list was attached
  */

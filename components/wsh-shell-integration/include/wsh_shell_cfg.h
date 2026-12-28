@@ -106,7 +106,7 @@
  * Default shell command (executed at startup)
  * ─────────────────────────────────────────────
  */
-#define WSH_SHELL_DEF_COMMAND         1
+#define WSH_SHELL_DEF_COMMAND         0
 #define WSH_SHELL_CMD_USER_ENABLE     1
 #define WSH_SHELL_CMD_HISTORY_ENABLE  1
 #define WSH_SHELL_CMD_TOKENIZE_ENABLE 1
