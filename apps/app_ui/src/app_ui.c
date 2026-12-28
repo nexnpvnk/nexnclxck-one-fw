@@ -15,12 +15,11 @@
 #include <stddef.h>
 #include <string.h>
 
-#define APP_UI_SECONDS_PER_MINUTE 60U
-#define APP_UI_CATHODE_POLL_MS    10U
-#define AMBIENT_POLL_MS           100U
-#define AMBIENT_HOLD_MS           1000U
-#define AMBIENT_DEADBAND_PM       15U
-#define AMBIENT_STEP_PM           10U
+#define APP_UI_CATHODE_POLL_MS 10U
+#define AMBIENT_POLL_MS        100U
+#define AMBIENT_HOLD_MS        1000U
+#define AMBIENT_DEADBAND_PM    15U
+#define AMBIENT_STEP_PM        10U
 
 _Static_assert(
     APP_CFG_AMBIENT_DARK_PM < APP_CFG_AMBIENT_BRIGHT_PM && APP_CFG_AMBIENT_BRIGHT_PM <= 1000U,
@@ -545,19 +544,19 @@ bool app_ui_has_dots(void) {
 }
 
 /**
- * \brief           Fill the minute indicator from left to right
- * \param[in]       second: Current RTC second in `0..59`.
- * \param[in]       mode: Committed or previewed minute indicator.
+ * \brief           Advance the internal dots from left to right once per second
+ * \param[in]       fraction_256: Elapsed fraction of the current second in 1/256 s ticks.
+ * \param[in]       mode: Committed or previewed dot mode.
  * \return          Mask of the internal dots to light on the clock screen.
  */
-static uint16_t prv_minute_progress_dots(uint8_t second, uint8_t mode) {
+static uint16_t prv_second_dots(uint8_t fraction_256, uint8_t mode) {
     uint16_t dots = 0U;
     uint8_t remaining;
 
     if (digit_dot_count == 0U || mode == APP_UI_DOTS_OFF) {
         return 0U;
     }
-    remaining = (uint8_t)(1U + ((uint32_t)second * digit_dot_count) / APP_UI_SECONDS_PER_MINUTE);
+    remaining = (uint8_t)(1U + ((uint32_t)fraction_256 * digit_dot_count) / 256U);
     for (uint8_t idx = 0U; idx < layout->digit_count && remaining != 0U; ++idx) {
         uint16_t mask = (uint16_t)(1U << layout->digits[idx]);
 
@@ -773,6 +772,7 @@ void app_ui_preview_effect(const app_ui_effect_settings_t* draft, uint32_t elaps
         .hour = alternate && !seconds_only ? 20U : 12U,
         .minute = alternate && !seconds_only ? 1U : 34U,
         .second = alternate ? 0U : 59U,
+        .fraction_256 = (uint8_t)((elapsed % 1000U) * 256U / 1000U),
     };
 
     memset(frame.symbols, NIXIE_SYMBOL_BLANK, sizeof(frame.symbols));
@@ -785,7 +785,7 @@ void app_ui_preview_effect(const app_ui_effect_settings_t* draft, uint32_t elaps
         return;
     }
     frame.blink_elements = prv_render_time(frame.symbols, &sample, true);
-    frame.dot_elements = prv_minute_progress_dots((elapsed / 50U) % APP_UI_SECONDS_PER_MINUTE, draft->dots);
+    frame.dot_elements = prv_second_dots(sample.fraction_256, draft->dots);
     if (app_ui_effect_present(&frame, SCREEN_TIME, elapsed, draft, &transition_frame_present) == NIXIE_OK) {
         temporary_frame_present = true;
         cathode_exercise.frame_present = false;
@@ -1054,7 +1054,7 @@ static void prv_update_view(uint32_t now, bool can_render) {
         default:
             frame.blink_elements = prv_render_time(frame.symbols, &datetime, time_valid);
             if (time_valid) {
-                frame.dot_elements = prv_minute_progress_dots(datetime.second, app_settings_effects()->dots);
+                frame.dot_elements = prv_second_dots(datetime.fraction_256, app_settings_effects()->dots);
             }
             break;
     }
