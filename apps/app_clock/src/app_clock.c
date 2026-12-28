@@ -136,6 +136,7 @@ bool app_clock_get(app_clock_datetime_t* datetime) {
     datetime->hour = bsp_rtc_datetime.hour;
     datetime->minute = bsp_rtc_datetime.minute;
     datetime->second = bsp_rtc_datetime.second;
+    datetime->fraction_256 = bsp_rtc_datetime.fraction_256;
 
     return true;
 }
@@ -146,7 +147,7 @@ bool app_clock_get(app_clock_datetime_t* datetime) {
  * \return          Write result or the reason the calendar was rejected.
  */
 app_clock_set_result_t app_clock_set(const app_clock_datetime_t* datetime) {
-    bsp_rtc_datetime_t bsp_rtc_datetime;
+    bsp_rtc_datetime_t bsp_rtc_datetime = {0};
 
     if (!app_clock_datetime_is_valid(datetime)) {
         return APP_CLOCK_SET_INVALID_DATETIME;

@@ -16,6 +16,7 @@ typedef struct {
     uint8_t hour;
     uint8_t minute;
     uint8_t second;
+    uint8_t fraction_256; /* Elapsed 1/256 s ticks in the snapshot. Ignored on write. */
 } bsp_rtc_datetime_t;
 
 typedef struct {

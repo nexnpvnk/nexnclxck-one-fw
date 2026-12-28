@@ -3,6 +3,9 @@
 #include "bsp_hw.h"
 #include "bsp_time.h"
 
+/* The synchronous counter counts down from 255 to zero once per second. */
+#define BSP_RTC_PREDIV_S 255U
+
 static bool ready;
 
 static bool prv_wait_flag(uint32_t flag) {
@@ -76,7 +79,7 @@ static bool prv_rtc_end_update(void) {
 void bsp_rtc_hw_init(void) {
     const uint32_t output = RTC_CR_COE | RTC_CR_COSEL;
     const uint32_t control_mask = RTC_CR_FMT | RTC_CR_OSEL | RTC_CR_POL | RTC_CR_BYPSHAD | output;
-    const uint32_t prescaler = RTC_PRER_PREDIV_A | 255U;
+    const uint32_t prescaler = RTC_PRER_PREDIV_A | BSP_RTC_PREDIV_S;
 
     /* Keep the digital input enabled for PC13 readback. RTC_CALIB overrides
      * the output driver independently of the GPIO mode. No pull on the LED. */
@@ -101,7 +104,7 @@ void bsp_rtc_hw_init(void) {
         Error_Handler();
     }
     RTC->CR = (RTC->CR & ~control_mask) | output;
-    RTC->PRER = 255U;
+    RTC->PRER = BSP_RTC_PREDIV_S;
     RTC->PRER = prescaler;
     RTC->TAFCR &= ~RTC_TAFCR_ALARMOUTTYPE;
     if (!prv_rtc_end_update()) {
@@ -141,6 +144,7 @@ bool bsp_rtc_read(bsp_rtc_datetime_t* datetime) {
         datetime->hour = prv_from_bcd((time & (RTC_TR_HT | RTC_TR_HU)) >> RTC_TR_HU_Pos);
         datetime->minute = prv_from_bcd((time & (RTC_TR_MNT | RTC_TR_MNU)) >> RTC_TR_MNU_Pos);
         datetime->second = prv_from_bcd((time & (RTC_TR_ST | RTC_TR_SU)) >> RTC_TR_SU_Pos);
+        datetime->fraction_256 = (uint8_t)(BSP_RTC_PREDIV_S - subsecond);
         return true;
     }
     return false;
