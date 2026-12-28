@@ -30,6 +30,16 @@ When explicitly requested, implement the agreed task autonomously, without expan
 Do not run builds, tests, debugging sessions, or firmware flashing unless
 explicitly requested. Authorization applies only to the requested actions.
 
+### Commits
+
+When asked to commit, split independent changes into separate commits by
+default, even when they share a file. Stage individual hunks as needed.
+Keep each commit focused on one purpose, with the documentation and tests
+needed for that change. Order commits so each can be reviewed on its own
+and the project stays consistent at every step. Review the staged diff
+before each commit and leave unrelated work untouched. Follow the
+[commit conventions](docs/template/versioning.md#как-оформлять-коммиты).
+
 ### Function boundaries
 
 - Judge a helper by what its name and contract give the caller. A short body
