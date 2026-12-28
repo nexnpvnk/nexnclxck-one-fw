@@ -7,5 +7,6 @@ BSP инициализирует плату и управляет перифер
 - [Регулятор HV и обработка отказов](../docs/firmware/high-voltage.md)
 - [TIM1 и сканирование ламп](../docs/firmware/display.md)
 - [Страница настроек и RTC](../docs/firmware/settings-storage.md)
+- [Диагностика UART](../docs/firmware/cli.md) · [Исходники драйверов](src/) · [Конфигурация платы](include/bsp_board_config.h)
 
 [Карта прошивки](../docs/firmware/README.md)

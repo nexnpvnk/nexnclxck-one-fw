@@ -6,6 +6,6 @@
 
 - [Измерения, доступность показаний и обработка ошибок](../../docs/firmware/environment.md)
 - [Параметры I2C в BSP](../../docs/firmware/hardware.md#i2c-и-buzzer)
-- [Опциональные команды диагностики](../../docs/firmware/cli.md#дополнительные-команды)
+- [Блок BME280 на панели `info -w`](../../docs/firmware/cli.md#панель-в-реальном-времени)
 
 [Карта прошивки](../../docs/firmware/README.md)

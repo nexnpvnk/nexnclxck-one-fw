@@ -2,6 +2,12 @@
 
 [Прошивка](README.md) · [Документация](../README.md)
 
+[Инициализация и конфигурация](#инициализация-и-конфигурация) · [Периферия](#периферия) · [Прерывания](#прерывания)
+
+[UART](#uart) · [WS2812](#ws2812) · [I2C и buzzer](#i2c-и-buzzer)
+
+[Аварийная остановка](#аварийная-остановка) · [Документация ST](#документация-st)
+
 BSP владеет периферией платы и работает с регистрами CMSIS. Публичные API
 устройств не открывают регистры MCU. Системное тактирование, startup,
 IRQ-векторы и libc hooks находятся в `platform/`.
@@ -32,11 +38,11 @@ HIGH до подключения AF — инвертирующий NPN-драй�
 
 | Файл | Данные |
 | --- | --- |
-| `bsp/include/bsp_board_config.h` | Требуемые частоты устройств |
-| `platform/include/platform_config.h` | HSI, PLL и HCLK |
-| `bsp/src/bsp_hw.h` | Расчёты таймеров и приоритеты IRQ |
-| `bsp/src/bsp_pins.h` | Электроды индикации и PC13 |
-| `apps/app_display/src/display_profile.c` | Геометрия цифр/точек, символы, число WS2812 и исходные параметры скана |
+| [bsp/include/bsp_board_config.h](../../bsp/include/bsp_board_config.h) | Требуемые частоты устройств |
+| [platform/include/platform_config.h](../../platform/include/platform_config.h) | HSI, PLL и HCLK |
+| [bsp/src/bsp_hw.h](../../bsp/src/bsp_hw.h) | Расчёты таймеров и приоритеты IRQ |
+| [bsp/src/bsp_pins.h](../../bsp/src/bsp_pins.h) | Электроды индикации и PC13 |
+| [apps/app_display/src/display_profile.c](../../apps/app_display/src/display_profile.c) | Геометрия цифр/точек, символы, число WS2812 и исходные параметры скана |
 
 `timer_calc.h` вычисляет PSC с округлением делителя, ARR с усечением периода
 и частоту из PSC/ARR. `_Static_assert` проверяют делимость, разрядность регистров,
@@ -49,7 +55,7 @@ HIGH до подключения AF — инвертирующий NPN-драй�
 | --- | --- |
 | CPU / AHB / APB | HSI / 2 × 12 = 48 МГц, делители шин 1, Flash 1 wait state |
 | Время | SysTick 1 мс, `bsp_time_ms()` с переполнением `uint32_t` |
-| USART1 | PA9/PA10 AF1, PCLK, 1500000 8N1, oversampling ×16, TX DMA1 CH4, RX CH5 |
+| USART1 | PA9/PA10 AF1, PCLK, 1 500 000 бод, 8N1, oversampling ×16, TX DMA1 CH4, RX CH5 |
 | I2C1 | PB6/PB7 AF1 open-drain, HSI 8 МГц, TIMINGR 0x00201D2B, TX CH2, RX CH3 |
 | Buzzer | PA6 AF5, TIM16 PWM1, PSC=47, ARR/CCR1 с preload |
 | WS2812 | PD2 open-drain, TIM2 CC3 → DMA1 CH1 → GPIOD BSRR, PSC=0, ARR=19, CCR3=10 |
@@ -147,12 +153,12 @@ BSP готовит I2C1, GPIO, clocks, DMA и NVIC. `ui2c_stm32f0` владее�
 раз в 1000 мс. Арбитраж и BUSY обрабатываются с учётом других владельцев шины.
 GPIO recovery не выполняется.
 
-Бипер использует TIM16, диапазон 100..10000 Гц. BSP запускает таймер с частотой
+[Звуковые сигналы](../product/settings.md#06-звук) формирует бипер. Он использует TIM16, диапазон 100..10000 Гц. BSP запускает таймер с частотой
 из `bsp_board_config.h` при нулевой громкости и выключенном выходе.
 Затем `app_main` задаёт частоту и громкость из [app_config.h](../../apps/config/app_config.h)
-(2800 Гц и 5 %). UI восстанавливает сохранённые настройки звука до первого сигнала.
-Громкость 0..100% соответствует duty
-0..50% и не является калиброванной акустической величиной. ARR/CCR1 загружаются
+(2800 Гц и 5 %). [app_settings](settings-storage.md#запись-и-восстановление) восстанавливает настройки звука до первого сигнала.
+Громкость 0..100 % соответствует duty
+0..50 % и не является калиброванной акустической величиной. ARR/CCR1 загружаются
 согласованно на границе периода. `app_sound` восстанавливает настройки после
 ограниченного по времени сигнала.
 
