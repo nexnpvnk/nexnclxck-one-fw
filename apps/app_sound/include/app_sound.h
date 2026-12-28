@@ -24,10 +24,14 @@ bool app_sound_set_settings(const app_sound_settings_t* settings);
  * or the arguments are invalid. */
 bool app_sound_beep(uint32_t frequency_hz, uint32_t duration_ms);
 
+/* Play a nonblocking group of equal tones separated by equally long gaps.
+ * The whole group follows the same replacement and volume rules as a single tone. */
+bool app_sound_burst(uint32_t frequency_hz, uint32_t tone_ms, uint8_t count);
+
 /* Sample the edited level without changing the committed preference. */
 void app_sound_preview_volume(uint8_t volume, uint32_t frequency_hz, uint32_t duration_ms);
 
-/* Cancel only an active application-generated tone.
+/* Cancel the active application tone and any remaining pulses.
  * Does not affect a manually enabled buzzer. */
 void app_sound_cancel(void);
 

@@ -6,12 +6,12 @@
 #include <stddef.h>
 
 static struct {
-    bool active;
+    uint16_t phases_left;           /*!< Includes the current phase. Odd means tone, even means gap. */
     bool configured;                /*!< The driver accepted an initial volume. */
     app_sound_settings_t committed; /*!< Only confirmed values are saved. */
     bool preview;                   /*!< Restore the committed volume after a sample tone. */
     uint32_t started_ms;
-    uint32_t duration_ms;
+    uint32_t phase_ms;
     uint32_t previous_frequency_hz;
 } sound;
 
@@ -53,21 +53,37 @@ bool app_sound_set_settings(const app_sound_settings_t* settings) {
  * \return          Whether the tone started
  */
 bool app_sound_beep(uint32_t frequency_hz, uint32_t duration_ms) {
+    return app_sound_burst(frequency_hz, duration_ms, 1U);
+}
+
+/**
+ * \brief           Start a group of pulses and retain the buzzer until the final tone ends
+ * \param[in]       frequency_hz: Shared pitch in hertz
+ * \param[in]       tone_ms: Length of one tone or gap in milliseconds
+ * \param[in]       count: Number of tones, at least one
+ * \return          Whether the first tone started
+ */
+bool app_sound_burst(uint32_t frequency_hz, uint32_t tone_ms, uint8_t count) {
     bsp_buzzer_status_t status;
+    uint16_t phases;
+
+    if (count == 0U || tone_ms == 0U) {
+        return false;
+    }
+    phases = (uint16_t)(2U * count - 1U); /* No trailing gap. */
+    if (tone_ms > APP_SOUND_MAX_DURATION_MS / phases) {
+        return false;
+    }
 
     if (sound.preview) {
         app_sound_cancel();
     }
-    if (!sound.committed.enabled ||
-        duration_ms == 0U ||
-        duration_ms > APP_SOUND_MAX_DURATION_MS ||
-        !bsp_buzzer_get_status(&status) ||
-        status.volume_percent == 0U) {
+    if (!sound.committed.enabled || !bsp_buzzer_get_status(&status) || status.volume_percent == 0U) {
         return false;
     }
 
     /* Respect manual CLI control. */
-    if (!sound.active && status.enabled) {
+    if (sound.phases_left == 0U && status.enabled) {
         return false;
     }
 
@@ -82,13 +98,13 @@ bool app_sound_beep(uint32_t frequency_hz, uint32_t duration_ms) {
 
     /* Preserve the previous setting only for the first tone.
      * Replacing a tone must not overwrite the saved frequency. */
-    if (!sound.active) {
+    if (sound.phases_left == 0U) {
         sound.previous_frequency_hz = status.frequency_hz;
     }
 
     sound.started_ms = bsp_time_ms();
-    sound.duration_ms = duration_ms;
-    sound.active = true;
+    sound.phase_ms = tone_ms;
+    sound.phases_left = phases;
 
     return true;
 }
@@ -119,7 +135,7 @@ void app_sound_preview_volume(uint8_t volume, uint32_t frequency_hz, uint32_t du
 
 /** \brief           End an application tone and release any temporary volume override */
 void app_sound_cancel(void) {
-    if (!sound.active) {
+    if (sound.phases_left == 0U) {
         return;
     }
 
@@ -127,7 +143,7 @@ void app_sound_cancel(void) {
         return;
     }
 
-    sound.active = false;
+    sound.phases_left = 0U;
     if (sound.preview) {
         (void)bsp_buzzer_set_volume(sound.committed.volume_percent);
         sound.preview = false;
@@ -137,8 +153,26 @@ void app_sound_cancel(void) {
     (void)bsp_buzzer_set_frequency(sound.previous_frequency_hz);
 }
 
+/** \brief           Advance to the current tone or gap without replaying missed edges */
 void app_sound_process(void) {
-    if (sound.active && (uint32_t)(bsp_time_ms() - sound.started_ms) >= sound.duration_ms) {
+    uint32_t elapsed;
+    uint32_t phases;
+
+    if (sound.phases_left == 0U) {
+        return;
+    }
+    elapsed = bsp_time_ms() - sound.started_ms;
+    if (elapsed < sound.phase_ms) {
+        return;
+    }
+    phases = elapsed / sound.phase_ms;
+    if (phases >= sound.phases_left) {
+        app_sound_cancel();
+        return;
+    }
+    sound.started_ms += phases * sound.phase_ms;
+    sound.phases_left = (uint16_t)(sound.phases_left - phases);
+    if (!bsp_buzzer_set_enabled((sound.phases_left & 1U) != 0U)) {
         app_sound_cancel();
     }
 }
