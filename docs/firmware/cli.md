@@ -20,46 +20,50 @@ Hardware     : n/a
 ## Панель в реальном времени
 
 Выполните `info -w` или `info --watch` в терминале с поддержкой ANSI/VT100
-размером от **80×24**. Консоль один раз очищает экран, оставляет приглашение
+размером от **80×26**. Консоль один раз очищает экран, оставляет приглашение
 под панелью и обновляет её каждые **100 мс**. **Ctrl+C** останавливает
 обновления. Последний снимок остаётся на экране. Перед просмотром длинной
 справки остановите панель, чтобы она не перекрыла текст.
 
 Две колонки по 39 знаков разделены пробелом. Цветные заголовки отделяют
 модули, красный фон выделяет отказы и ненулевые счётчики ошибок. Числа
-занимают фиксированные поля. Пример панели без цветов приведён ниже.
+выровнены по правому краю поля. Жирным выделены время, действующая яркость
+и освещённость. Каждая шкала содержит десять делений с округлением до ближайшего.
+Рядом со шкалой всегда указано числовое значение. Пример панели без цветов приведён ниже.
 
 ```text
   nexnclxck ONE     LIVE  100 ms      Tick     123456 ms      Ctrl+C  stop
- CLOCK                             day   DISPLAY     6 tubes   auto    running
- 2026-12-25   Fri             12:34:56   Set   100.0 %       Effective  47.2 %
- RTC ready               LSE     ready   Scan 120 Hz         Blanking   600 us
- Trim  -15 ppm         Target  -15 ppm   Digits fade        Seconds     normal
- Alarm 07:30 on              Chime off   Points rtc              Dots progress
- Timer 04:32 paused          Alert off   Exercise all           Separators  on
- NIGHT + SCREEN CYCLE               on   LIGHT / WS2812      12 LEDs    manual
- 23:00 - 07:00          Auto cycle off   Set    64/255       Effective  64/255
- Tubes  15.0 %            LEDs   0/255   Effect static           Speed 128/255
- Time 30s Date  3s T  3s RH  3s P  3s    Main #FF5008              Alt #000000
- BME280                       I2C idle   WS2812 errors                       0
- Temp  24.36 C             RH  48.25 %   HV / DC-DC                    running
- Pressure                     754 mmHg   Target 180 V        Request/retry  on
- GL5528                         50.0 %   Out 180.052 V      Filtered 180.015 V
- ADC 2051    Avg 2048    PA1 1650 mV     Duty  52.3 %            Limit  75.0 %
- SOUND / BUZZER     on       Set  20 %   PWM  24000 Hz               Ready yes
- Output off     2500 Hz   Volume  20 %   ADC 2450  1000 Hz  Samples     123450
- KEYS      State     Raw       Presses   HV  none             BSP         none
- LEFT      up         0              4   UART RX                    since boot
- RIGHT     up         0              2   Overflows                           0
- OK        held       1              5   UART errors                         0
- FN        up         0              1   DMA errors                          0
+ CLOCK                             day   DISPLAY      6 tubes  auto    running
+ 2026-12-25  Fri              12:34:56   Set       [##########]        100.0 %
+ RTC ready               LSE     ready   Effective [#####-----]         47.2 %
+ Trim  -15 ppm         Target  -15 ppm   Scan 120 Hz         Blanking   600 us
+ Alarm 07:30 on              Chime off   Digits fade        Seconds     normal
+ Timer 04:32 paused          Alert off   Points rtc              Dots progress
+ NIGHT + SCREEN CYCLE               on   Exercise all           Separators  on
+ 23:00 - 07:00          Auto cycle off   LIGHT / WS2812        12 LEDs    auto
+ Tubes  15.0 %            LEDs   0/255   Set       [##########]        255/255
+ Time 120 s                 Date   3 s   Effective [####------]        102/255
+ Temp   3 s   RH   3 s     Press   3 s   Effect static           Speed 128/255
+ BME280                       I2C idle   Main #FF5008              Alt #000000
+ Temp  24.36 C             RH  48.25 %   WS2812 errors                       0
+ Pressure                     754 mmHg   HV / DC-DC                    running
+ GL5528                            PA1   Target 180 V        Request/retry  on
+ Ambient   [#####-----]         50.0 %   Out 180.052 V      Filtered 180.015 V
+ ADC 2051    Avg 2048          1650 mV   Duty  52.3% [#####-----] Limit  75.0%
+ SOUND / BUZZER  on          Set  20 %   PWM 24000 Hz                Ready yes
+ Output off   2500 Hz     Volume  20 %   ADC 2450  1000 Hz  Samples     123450
+ KEYS      State    Raw        Presses   HV none              BSP         none
+ LEFT      up        0               4   UART RX                    since boot
+ RIGHT     up        0               2   Overflows                           0
+ OK        held      1               5   UART errors                         0
+ FN        up        0               1   DMA errors                          0
 ```
 
 - `Tick` — системный счётчик миллисекунд с переполнением через 2³² мс.
   `Trim` и `Target` показывают фактическую и заданную [поправку RTC](settings-storage.md#rtc-и-точность-хода).
 - `day` и `night` отражают расписание, включая временное пробуждение ночью.
   `NIGHT + SCREEN CYCLE` показывает параметры ночного режима и длительности
-  автопоказа в секундах. T, RH и P обозначают температуру, влажность и давление.
+  автопоказа в секундах. `Temp`, `RH` и `Press` обозначают температуру, влажность и давление.
   Таймер в блоке `CLOCK` показывает оставшиеся минуты и секунды.
 - `Set` — заданная яркость, `Effective` — действующий общий уровень.
   Для ламп это уровень принятого кадра до затухания отдельных анодов, при остановке
@@ -71,7 +75,8 @@ Hardware     : n/a
   с момента запуска. Повтор кадра и перезапуск панели его не обнуляют.
 - `Request/retry` — запрос работы [HV](high-voltage.md) с автоповтором для допустимых
   отказов. В блоке `HV / DC-DC` показаны мгновенное и фильтрованное напряжения,
-  код PA2, частота измерений и их общее число. Для расчёта частоты нужны
+  код PA2, частота измерений и их общее число. Шкала `Duty` показывает заполнение
+  ШИМ от 0 до 100 %, а `Limit` — настроенное ограничение. Для расчёта частоты нужны
   два успешных снимка, поэтому сначала выводится `n/a`. Последняя строка
   показывает ошибки регулятора и аппаратной защиты.
 - В `SOUND / BUZZER` заголовок показывает настройки звука, `Output` — состояние
@@ -93,14 +98,14 @@ Hardware     : n/a
 
 ## Фоторезистор GL5528
 
-В заголовке `GL5528` приведён относительный уровень освещённости.
+В разделе `GL5528` шкала `Ambient` показывает относительный уровень освещённости.
 
 | Поле | Что показывает |
 | --- | --- |
 | `ADC` | Последний 12-битный отсчёт PA1 от 0 до 4095 |
 | `Avg` | Среднее за последний полный блок из 100 отсчётов (около 100 мс), округлённое до целого |
-| `PA1` | Напряжение по среднему коду при номинальном VDDA 3,3 В |
-| Проценты | Относительный уровень по формуле `100 × (4095 − Avg) / 4095` |
+| `mV` | Напряжение на PA1 по среднему коду при номинальном VDDA 3,3 В |
+| `Ambient` | Относительный уровень по формуле `100 × (4095 − Avg) / 4095` |
 
 В [делителе](hardware.md#периферия) GL5528 подключён к земле. Если прикрыть
 датчик, `Avg` растёт, а процент освещённости падает. При освещении фонариком происходит
