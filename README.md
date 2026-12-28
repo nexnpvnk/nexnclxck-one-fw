@@ -4,9 +4,11 @@
 
 Nixie clock firmware for the STM32F051R8 (64 KiB Flash, 8 KiB RAM).
 The clock supports button controls, a countdown timer, a daily alarm,
-an optional hourly chime, automatic screen cycling, night mode,
+an optional hourly chime, automatic brightness, screen cycling, night mode,
 cathode exercise, WS2812 lighting and an optional BME280 sensor.
 The repository also documents the MCU project template being developed alongside the clock.
+
+[Set the time](docs/product/README.md#как-выставить-время-и-дату) · [Look up a menu code](docs/product/settings.md#разделы-меню) · [Build the firmware](#build)
 
 | Edition | Digit tubes | Separator lamps | Time | Date |
 | --- | --- | --- | --- | --- |
@@ -34,9 +36,10 @@ cmake --preset Release
 cmake --build --preset Release
 ```
 
-The build creates `nexnclxck-one-fw.elf`, `nexnclxck-one-fw.bin`,
-`nexnclxck-one-fw.hex` and `nexnclxck-one-fw.map` in `build/Release/`. The last 1 KiB of Flash
-is reserved for settings. See [build instructions](docs/template/build-system.md)
-for Debug, dependencies and OpenOCD.
+The [four build outputs](docs/template/build-system.md#результаты-сборки) in `build/Release/`
+share the base name `nexnclxck-one-fw` and use the extensions `.elf`, `.bin`, `.hex` and `.map`.
+The last [1 KiB of Flash](docs/firmware/settings-storage.md#размещение-в-памяти) holds user settings.
+
+[Debug build](docs/template/build-system.md#сборка-из-корня-репозитория) · [OpenOCD](docs/template/build-system.md#openocd) · [Release process](docs/template/versioning.md#как-выпустить-прошивку)
 
 [License](LICENSE)
