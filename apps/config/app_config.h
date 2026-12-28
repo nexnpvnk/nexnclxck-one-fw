@@ -71,7 +71,7 @@
 #define APP_CFG_EXERCISE_INTERVAL_MS      300000U
 #define APP_CFG_EXERCISE_STEP_MS          250U
 
-/* Startup and button tones. */
+/* Shared buzzer pitch, startup and button tones. */
 #define APP_CFG_SOUND_FREQUENCY_HZ        2800U
 #define APP_CFG_SOUND_DURATION_MS         35U
 #define APP_CFG_SOUND_LONG_MS             (4U * APP_CFG_SOUND_DURATION_MS)
@@ -80,8 +80,10 @@
 
 #define APP_CFG_ALERT_DARK_PM             50U
 #define APP_CFG_ALERT_DURATION_MS         60000U
-#define APP_CFG_ALERT_TONE_MS             350U
-#define APP_CFG_CHIME_TONE_MS             200U
+/* A burst uses equal tone and gap lengths. */
+#define APP_CFG_CHIME_TONE_MS             75U
+#define APP_CFG_ALARM_TONE_MS             65U
+#define APP_CFG_TIMER_TONE_MS             100U
 
 /* Input, manual viewing and menu timeouts. */
 #define APP_CFG_RESET_HOLD_MS             10000U

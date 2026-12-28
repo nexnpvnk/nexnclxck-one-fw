@@ -11,16 +11,28 @@
 #include "app_sound.h"
 #include "bsp_time.h"
 
-#define CLOCK_POLL_MS 50U
+#define CLOCK_POLL_MS   50U
+#define BURST_PERIOD_MS 1000U
+#define CHIME_PULSES    2U
+#define ALARM_PULSES    4U
+#define TIMER_PULSES    3U
 
 _Static_assert(
-    APP_CFG_ALERT_TONE_MS < 1000U && APP_CFG_CHIME_TONE_MS <= APP_SOUND_MAX_DURATION_MS,
-    "Signals must fit the buzzer and leave a gap between pulses"
+    (2U * ALARM_PULSES - 1U) * APP_CFG_ALARM_TONE_MS < BURST_PERIOD_MS &&
+        (2U * TIMER_PULSES - 1U) * APP_CFG_TIMER_TONE_MS < BURST_PERIOD_MS &&
+        (2U * CHIME_PULSES - 1U) * APP_CFG_CHIME_TONE_MS <= APP_SOUND_MAX_DURATION_MS,
+    "Signals must fit the buzzer and leave a gap between alert bursts"
 );
+
+typedef enum {
+    ALERT_ALARM,
+    ALERT_TIMER,
+} alert_source_t;
 
 static app_alarm_status_t status;
 static uint32_t updated_ms;
-static uint32_t pulse_ms;
+static uint32_t burst_ms;
+static alert_source_t alert_source;
 
 /**
  * \brief           Read the current foreground state
@@ -62,12 +74,14 @@ void app_timer_reset(void) {
 /**
  * \brief           Restart the alert duration and allow an immediate tone
  * \param[in]       now: Monotonic time in milliseconds
+ * \param[in]       source: Distinguishes the midnight alarm from an expired timer
  * \param[in]       value: Alarm HHMM or zero for an expired countdown
  */
-static void prv_ring(uint32_t now, uint16_t value) {
+static void prv_ring(uint32_t now, alert_source_t source, uint16_t value) {
+    alert_source = source;
     status.ringing = true;
     status.started_ms = now;
-    pulse_ms = now - 1000U;
+    burst_ms = now - BURST_PERIOD_MS;
     status.value = value;
 }
 
@@ -86,7 +100,7 @@ static void prv_update_timer(uint32_t now) {
         status.remaining_ms -= elapsed;
     } else {
         app_timer_reset();
-        prv_ring(now, 0U);
+        prv_ring(now, ALERT_TIMER, 0U);
     }
 }
 
@@ -129,7 +143,7 @@ static void prv_minute_events(const app_clock_datetime_t* time, uint32_t now) {
     stamp = (date << 12U) | hhmm;
     if (alerts->enabled && hhmm == alerts->hhmm && last_alarm != stamp) {
         last_alarm = stamp;
-        prv_ring(now, hhmm);
+        prv_ring(now, ALERT_ALARM, hhmm);
     }
     if (time->minute == 0U &&
         time->second == 0U &&
@@ -138,7 +152,7 @@ static void prv_minute_events(const app_clock_datetime_t* time, uint32_t now) {
         last_chime != stamp) {
         last_chime = stamp;
         if (alerts->chime && !status.night && !status.ringing) {
-            (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_CHIME_TONE_MS);
+            (void)app_sound_burst(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_CHIME_TONE_MS, CHIME_PULSES);
         }
     }
 }
@@ -182,7 +196,7 @@ void app_alarm_process(void) {
     uint32_t now = bsp_time_ms();
 
     prv_update_timer(now);
-    if (now - last_poll_ms >= CLOCK_POLL_MS || (status.ringing && now - pulse_ms >= 1000U)) {
+    if (now - last_poll_ms >= CLOCK_POLL_MS || (status.ringing && now - burst_ms >= BURST_PERIOD_MS)) {
         last_poll_ms = now;
         prv_poll_clock(now);
     }
@@ -191,10 +205,15 @@ void app_alarm_process(void) {
     }
     if (now - status.started_ms >= APP_CFG_ALERT_DURATION_MS) {
         app_alarm_dismiss();
-    } else if (now - pulse_ms >= 1000U) {
-        pulse_ms = now;
-        if (!status.night) {
-            (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_ALERT_TONE_MS);
+    } else if (now - burst_ms >= BURST_PERIOD_MS) {
+        burst_ms = now;
+        if (status.night) {
+            return;
+        }
+        if (alert_source == ALERT_TIMER) {
+            (void)app_sound_burst(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_TIMER_TONE_MS, TIMER_PULSES);
+        } else {
+            (void)app_sound_burst(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_ALARM_TONE_MS, ALARM_PULSES);
         }
     }
 }
