@@ -4,8 +4,8 @@
 
 Проект использует [личный форк стиля C](https://github.com/nexnpvnk/c-code-style)
 как submodule с зафиксированной версией в `tools/c-code-style`.
-[Правила](../../tools/c-code-style/CODING_RULES.md), конфигурация форматирования
-и эталонные шаблоны хранятся в подмодуле.
+[Правила](../../tools/c-code-style/CODING_RULES.md), [конфигурация форматирования](../../tools/c-code-style/.clang-format)
+и шаблоны [template.c](../../tools/c-code-style/template.c) и [template.h](../../tools/c-code-style/template.h) хранятся в подмодуле.
 
 Для `clang-format` и `clangd` нужен LLVM 23.x, желательно одной версии.
 Корневой `.clang-format` перенаправляет к конфигурации submodule.
