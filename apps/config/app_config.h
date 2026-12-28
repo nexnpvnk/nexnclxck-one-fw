@@ -11,8 +11,8 @@
 
 /* Nixie display. The menu also uses the factory level, so keep it visible (1..1000). */
 #define APP_CFG_DISPLAY_BRIGHTNESS_PM     1000U
-#define APP_CFG_DISPLAY_EFFECT            APP_UI_EFFECT_CROSSFADE
-#define APP_CFG_SECONDS_EFFECT            APP_UI_EFFECT_CROSSFADE
+#define APP_CFG_DISPLAY_EFFECT            APP_UI_EFFECT_ROLL
+#define APP_CFG_SECONDS_EFFECT            APP_UI_EFFECT_FADE
 #define APP_CFG_DISPLAY_DOTS              APP_UI_DOTS_PROGRESS
 #define APP_CFG_DISPLAY_POINTS            APP_UI_POINTS_RTC
 #define APP_CFG_EXERCISE_MODE             APP_UI_EXERCISE_ALL
