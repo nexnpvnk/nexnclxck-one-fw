@@ -430,8 +430,8 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
         }
         if (app_ui_menu_active()) {
             app_ui_menu_input(key, event, now);
-            if (arrow) {
-                return; /* The menu may play a preview at the draft volume. */
+            if (arrow || app_ui_menu_editing()) {
+                return; /* The editor sounds the result once the gesture is known. */
             }
         } else if (key == APP_UI_KEY_FN && screen == SCREEN_TIME) {
             fn_state = FN_CLOCK_HELD;
@@ -466,7 +466,7 @@ void app_ui_handle_input(app_ui_key_t key, app_ui_event_t event) {
         }
         return;
     }
-    if (event == APP_UI_EVENT_LONG_PRESS && !night) {
+    if (event == APP_UI_EVENT_LONG_PRESS && !night && !app_ui_menu_editing()) {
         (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_SOUND_LONG_MS);
     }
     /* Only clock synchronization deliberately waits for release after a long press. */

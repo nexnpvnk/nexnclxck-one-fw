@@ -10,6 +10,7 @@
 #include "app_ui.h"
 
 bool app_ui_menu_active(void);
+bool app_ui_menu_editing(void);
 void app_ui_menu_reset(void);
 void app_ui_menu_open(uint32_t now, bool quick);
 void app_ui_menu_input(app_ui_key_t key, app_ui_event_t event, uint32_t now);

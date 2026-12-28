@@ -240,6 +240,14 @@ bool app_ui_menu_active(void) {
     return menu.level != MENU_CLOSED;
 }
 
+/**
+ * \brief           Check whether the editor owns OK and FN feedback
+ * \return          True while editing a draft, including quick brightness
+ */
+bool app_ui_menu_editing(void) {
+    return menu.level == MENU_EDIT;
+}
+
 /** \brief           Discard temporary controls and release the preview outputs */
 void app_ui_menu_reset(void) {
     memset(&menu, 0, sizeof(menu));
@@ -740,11 +748,7 @@ static void prv_menu_commit(uint32_t now) {
     } else if (menu.group == MENU_TIMER) {
         uint16_t seconds = menu.draft[0] * 60U + menu.draft[1];
 
-        if (app_timer_start(seconds)) {
-            app_ui_show_timer(now);
-            return;
-        }
-        result = NIXIE_INVALID_ARGUMENT;
+        result = app_timer_start(seconds) ? NIXIE_OK : NIXIE_INVALID_ARGUMENT;
     } else {
         result = menu.changed ? prv_menu_access(true) : NIXIE_OK;
     }
@@ -752,6 +756,13 @@ static void prv_menu_commit(uint32_t now) {
     menu.direction = 0;
     menu.saving = result == NIXIE_BUSY;
     if (result == NIXIE_OK) {
+        if (!app_alarm_status()->night) {
+            (void)app_sound_burst(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_SOUND_DURATION_MS, 2U);
+        }
+        if (menu.group == MENU_TIMER) {
+            app_ui_show_timer(now);
+            return;
+        }
         if (menu.changed && !prv_menu_is_calendar()) {
             app_settings_request_save();
         }
@@ -781,6 +792,9 @@ static void prv_menu_ok(uint32_t now) {
             prv_menu_commit(now);
         } else {
             menu.cursor = (menu.cursor + 1U) % count;
+            if (!app_alarm_status()->night) {
+                (void)app_sound_beep(APP_CFG_SOUND_FREQUENCY_HZ, APP_CFG_SOUND_DURATION_MS);
+            }
         }
         return;
     }
@@ -885,6 +899,9 @@ void app_ui_menu_input(app_ui_key_t key, app_ui_event_t event, uint32_t now) {
         return;
     }
     if (key == APP_UI_KEY_FN) {
+        if (menu.level == MENU_EDIT && !app_alarm_status()->night) {
+            (void)app_sound_beep(APP_CFG_SOUND_CANCEL_HZ, APP_CFG_SOUND_CANCEL_MS);
+        }
         if (menu.quick || event == APP_UI_EVENT_LONG_PRESS) {
             app_ui_resume_time(now);
         } else {

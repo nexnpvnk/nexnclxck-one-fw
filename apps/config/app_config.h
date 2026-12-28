@@ -75,6 +75,8 @@
 #define APP_CFG_SOUND_FREQUENCY_HZ        2800U
 #define APP_CFG_SOUND_DURATION_MS         35U
 #define APP_CFG_SOUND_LONG_MS             (4U * APP_CFG_SOUND_DURATION_MS)
+#define APP_CFG_SOUND_CANCEL_HZ           2200U
+#define APP_CFG_SOUND_CANCEL_MS           90U
 #define APP_CFG_SOUND_STARTUP_MS          100U
 #define APP_CFG_SOUND_RESET_MS            500U
 
