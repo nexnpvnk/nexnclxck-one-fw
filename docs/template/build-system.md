@@ -16,7 +16,7 @@ cmake --build --preset Release
 Для Debug замените `Release` на `Debug` в обеих командах CMake.
 [Пресеты](../../CMakePresets.json) используют Ninja и отдельные каталоги
 `build/Release/` и `build/Debug/`. Первая команда CMake конфигурирует проект,
-вторая собирает ELF. Прошивка платы в эти шаги не входит.
+вторая создаёт ELF, BIN, Intel HEX и карту линковки. Прошивка платы в эти шаги не входит.
 
 | Пресет | Флаги C | Назначение |
 | --- | --- | --- |
@@ -29,8 +29,14 @@ cmake --build --preset Release
 проверяет поддержку IPO для Release и включает экспорт `compile_commands.json`.
 [Файл toolchain](../../cmake/gcc-arm-none-eabi.cmake) задаёт Cortex-M0,
 раздельные секции функций и данных, `nano.specs`, удаление неиспользуемых секций
-и вывод расхода памяти. Рядом с `nexnclxck-one-fw.elf` создаётся карта
-`nexnclxck-one-fw.map`.
+и вывод расхода памяти.
+
+Линкер создаёт `nexnclxck-one-fw.elf` и карту `nexnclxck-one-fw.map`.
+После успешной линковки CMake вызывает `CMAKE_OBJCOPY` из выбранного набора
+инструментов и сохраняет рядом с ELF два образа прошивки — двоичный
+`nexnclxck-one-fw.bin` и `nexnclxck-one-fw.hex` в формате Intel HEX.
+Оба файла объявлены в `BYPRODUCTS`, поэтому Ninja учитывает их при очистке и
+восстанавливает при следующей сборке, если один из них удалён.
 
 [Платформенная часть](../../cmake/platform/CMakeLists.txt) подключается к образу
 вместе с [BSP](../../bsp/CMakeLists.txt). Для BSP используется объектная библиотека

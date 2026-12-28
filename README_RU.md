@@ -35,7 +35,8 @@ cmake --preset Release
 cmake --build --preset Release
 ```
 
-Результат сборки — `build/Release/nexnclxck-one-fw.elf`. Последний 1 КиБ Flash
+В `build/Release/` появятся `nexnclxck-one-fw.elf`, `nexnclxck-one-fw.bin`,
+`nexnclxck-one-fw.hex` и `nexnclxck-one-fw.map`. Последний 1 КиБ Flash
 отведён под настройки. В [руководстве по сборке](docs/template/build-system.md)
 описаны Debug, зависимости и цели OpenOCD.
 

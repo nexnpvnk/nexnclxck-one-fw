@@ -34,7 +34,8 @@ cmake --preset Release
 cmake --build --preset Release
 ```
 
-The output is `build/Release/nexnclxck-one-fw.elf`. The last 1 KiB of Flash
+The build creates `nexnclxck-one-fw.elf`, `nexnclxck-one-fw.bin`,
+`nexnclxck-one-fw.hex` and `nexnclxck-one-fw.map` in `build/Release/`. The last 1 KiB of Flash
 is reserved for settings. See [build instructions](docs/template/build-system.md)
 for Debug, dependencies and OpenOCD.
 

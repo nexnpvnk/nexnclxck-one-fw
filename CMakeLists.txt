@@ -132,6 +132,16 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
     app_main
 )
 
+add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
+    BYPRODUCTS
+        "${CMAKE_PROJECT_NAME}.bin"
+        "${CMAKE_PROJECT_NAME}.hex"
+    COMMAND "${CMAKE_OBJCOPY}" -O binary "$<TARGET_FILE:${CMAKE_PROJECT_NAME}>" "${CMAKE_PROJECT_NAME}.bin"
+    COMMAND "${CMAKE_OBJCOPY}" -O ihex "$<TARGET_FILE:${CMAKE_PROJECT_NAME}>" "${CMAKE_PROJECT_NAME}.hex"
+    COMMENT "Generating BIN and Intel HEX firmware images"
+    VERBATIM
+)
+
 #
 # Debug / programming
 #
