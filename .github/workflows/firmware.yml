@@ -95,12 +95,10 @@ jobs:
           grep -Fx '#define FW_GIT_DIRTY (0)' \
             "$BUILD_DIR/generated/firmware_version.h"
 
-          arm-none-eabi-objcopy -O binary \
-            "$BUILD_DIR/$FIRMWARE_NAME.elf" \
+          cp "$BUILD_DIR/$FIRMWARE_NAME.bin" \
             "$ARTIFACT_DIR/$NAME.bin"
 
-          arm-none-eabi-objcopy -O ihex \
-            "$BUILD_DIR/$FIRMWARE_NAME.elf" \
+          cp "$BUILD_DIR/$FIRMWARE_NAME.hex" \
             "$ARTIFACT_DIR/$NAME.hex"
 
           cp "$BUILD_DIR/$FIRMWARE_NAME.elf" \
